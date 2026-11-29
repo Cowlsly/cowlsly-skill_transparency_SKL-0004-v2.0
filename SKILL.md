@@ -41,6 +41,7 @@ Never assume a checkerboard preview proves transparency. Never claim alpha was v
 - FAILED_QA_REPAIRABLE
 - FAILED_QA_REGENERATE
 - TARGET_FORBIDS_TRANSPARENCY
+- EDIT_PRESERVE_ALPHA_UNVERIFIED
 
 Do not upgrade a weaker state to a stronger state without evidence.
 
@@ -61,8 +62,13 @@ A transparent PNG does not have to be literal RGBA. Valid PNG transparency can i
 - SEMANTIC_TRANSPARENCY
 - ROUND_TRIP
 - TARGET_CONTRACT
+- EDIT_PRESERVE_ALPHA (only when the edit mode is EDIT_PRESERVE_ALPHA)
 
 Each gate should report PASS, FAIL, NOT_APPLICABLE or UNVERIFIED plus evidence/metrics. Avoid one universal threshold where the correct threshold depends on the selected profile.
+
+## EDIT_PRESERVE_ALPHA
+
+When an edit must leave transparency untouched, diff the output alpha against the pre-edit source (decoded through the same guarded loader). Fail with a stable code on `DIMENSION_MISMATCH`, `ALPHA_LOST`, `ALPHA_MAX_DELTA_EXCEEDED`, `ALPHA_CHANGED_FRACTION_EXCEEDED` or `ALPHA_MASK_IOU_BELOW_MIN`; report `ALPHA_PRESERVED` only when every threshold holds. If the source is missing, unreadable or fails decode, the gate is UNVERIFIED and the capability state is EDIT_PRESERVE_ALPHA_UNVERIFIED, never a verified state.
 
 ## Repair rules
 

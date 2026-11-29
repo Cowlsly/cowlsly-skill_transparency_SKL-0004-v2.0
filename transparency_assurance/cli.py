@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from .alpha_diff import AlphaDiffThresholds
 from .composite import DEFAULT_BACKGROUNDS, make_contact_sheet
 from .profiles import PROFILES
 from .repair import boundary_connected_flat_repair
@@ -16,6 +17,53 @@ def _positive_int(value: str) -> int:
     if number < 1:
         raise argparse.ArgumentTypeError("must be a positive integer")
     return number
+
+
+def _fraction(value: str) -> float:
+    number = float(value)
+    if not 0.0 <= number <= 1.0:
+        raise argparse.ArgumentTypeError("must be a number between 0 and 1")
+    return number
+
+
+def _alpha_level(value: str) -> int:
+    number = int(value)
+    if not 0 <= number <= 255:
+        raise argparse.ArgumentTypeError("must be an integer between 0 and 255")
+    return number
+
+
+def _add_edit_alpha_options(cmd: argparse.ArgumentParser) -> None:
+    defaults = AlphaDiffThresholds()
+    group = cmd.add_argument_group("EDIT_PRESERVE_ALPHA", "Diff the output's alpha against the pre-edit source image")
+    group.add_argument("--source", "--reference", dest="edit_source", default=None, help="Pre-edit source image; enables the EDIT_PRESERVE_ALPHA gate")
+    group.add_argument("--edit-preserve-alpha", action="store_true", help="Require alpha preservation; without --source the gate is UNVERIFIED and the asset is not compliant")
+    group.add_argument("--alpha-max-delta", type=_alpha_level, default=defaults.max_abs_delta, help=f"Max per-pixel |alpha delta| (default {defaults.max_abs_delta})")
+    group.add_argument("--alpha-change-tolerance", type=_alpha_level, default=defaults.change_tolerance, help=f"Delta above which a pixel counts as changed (default {defaults.change_tolerance})")
+    group.add_argument("--alpha-max-changed-fraction", type=_fraction, default=defaults.max_changed_fraction, help=f"Max fraction of changed pixels (default {defaults.max_changed_fraction})")
+    group.add_argument("--alpha-min-iou", type=_fraction, default=defaults.min_mask_iou, help=f"Min IoU of opaque masks (default {defaults.min_mask_iou})")
+    group.add_argument("--alpha-mask-threshold", type=_alpha_level, default=defaults.mask_threshold, help=f"Alpha level counted as opaque region (default {defaults.mask_threshold})")
+
+
+def _inspect(args: argparse.Namespace) -> dict:
+    try:
+        thresholds = AlphaDiffThresholds(
+            max_abs_delta=args.alpha_max_delta,
+            change_tolerance=args.alpha_change_tolerance,
+            max_changed_fraction=args.alpha_max_changed_fraction,
+            min_mask_iou=args.alpha_min_iou,
+            mask_threshold=args.alpha_mask_threshold,
+        )
+    except ValueError as exc:
+        raise SystemExit(f"transparency: error: {exc}") from exc
+    return inspect_asset(
+        args.asset,
+        args.profile,
+        max_pixels=args.max_pixels,
+        edit_preserve_alpha=args.edit_preserve_alpha,
+        edit_source=args.edit_source,
+        alpha_thresholds=thresholds,
+    )
 
 
 def _load_failure(exc: ImageLoadError) -> None:
@@ -32,12 +80,14 @@ def main() -> None:
     validate.add_argument("--max-pixels", type=_positive_int, default=DEFAULT_MAX_PIXELS, help="Decompression-bomb guard: maximum declared width*height")
     validate.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     validate.add_argument("--json", dest="json_path")
+    _add_edit_alpha_options(validate)
 
     attest = sub.add_parser("attest", help="Write a machine-readable QA attestation")
     attest.add_argument("asset")
     attest.add_argument("--max-pixels", type=_positive_int, default=DEFAULT_MAX_PIXELS, help="Decompression-bomb guard: maximum declared width*height")
     attest.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     attest.add_argument("--json", dest="json_path", required=True)
+    _add_edit_alpha_options(attest)
 
     sheet = sub.add_parser("contact-sheet", help="Create linear-light QA composites on contrasting backgrounds")
     sheet.add_argument("asset")
@@ -58,22 +108,26 @@ def main() -> None:
     unavailable.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     unavailable.add_argument("--json", dest="json_path")
     unavailable.add_argument("--source-path", default=None)
+    unavailable.add_argument("--edit-preserve-alpha", action="store_true", help="Include an UNVERIFIED EDIT_PRESERVE_ALPHA gate")
 
     profiles = sub.add_parser("profiles", help="List built-in target profiles")
 
     args = parser.parse_args()
 
     if args.command == "validate":
-        report = inspect_asset(args.asset, args.profile, max_pixels=args.max_pixels)
+        report = _inspect(args)
         if args.json_path:
             write_report(report, args.json_path)
         print(json.dumps(report, indent=2, sort_keys=True))
         raise SystemExit(0 if report.get("target_compliant") else 2)
 
     if args.command == "attest":
-        report = inspect_asset(args.asset, args.profile, max_pixels=args.max_pixels)
+        report = _inspect(args)
         write_report(report, args.json_path)
-        print(json.dumps({"attestation": args.json_path, "target_compliant": report.get("target_compliant")}, indent=2))
+        summary = {"attestation": args.json_path, "target_compliant": report.get("target_compliant"), "capability_state": report.get("capability_state")}
+        if "edit_alpha_diff" in report:
+            summary["edit_alpha_diff_code"] = report["edit_alpha_diff"]["code"]
+        print(json.dumps(summary, indent=2))
         raise SystemExit(0 if report.get("target_compliant") else 2)
 
     if args.command == "contact-sheet":
@@ -98,6 +152,7 @@ def main() -> None:
             visual_only=args.visual_only,
             profile_name=args.profile,
             source_path=args.source_path,
+            edit_preserve_alpha=args.edit_preserve_alpha,
         )
         if args.json_path:
             write_report(report, args.json_path)

@@ -29,6 +29,30 @@
     "profile": {"type": "object"},
     "warnings": {"type": "array", "items": {"type": "string"}},
     "repair_history": {"type": "array"},
+    "load_failure_code": {"type": "string"},
+    "edit_alpha_diff": {
+      "type": "object",
+      "required": ["status", "code", "failure_codes", "reason", "metrics"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL", "UNVERIFIED"]},
+        "code": {
+          "enum": [
+            "ALPHA_PRESERVED",
+            "DIMENSION_MISMATCH",
+            "ALPHA_LOST",
+            "ALPHA_MAX_DELTA_EXCEEDED",
+            "ALPHA_CHANGED_FRACTION_EXCEEDED",
+            "ALPHA_MASK_IOU_BELOW_MIN",
+            "SOURCE_NOT_PROVIDED",
+            "SOURCE_NOT_ACCESSIBLE",
+            "SOURCE_LOAD_FAILED"
+          ]
+        },
+        "failure_codes": {"type": "array", "items": {"type": "string"}},
+        "reason": {"type": "string"},
+        "metrics": {"type": "object"}
+      }
+    },
     "gates": {
       "type": "object",
       "additionalProperties": {
@@ -51,7 +75,8 @@
         "VISUAL_ONLY_NOT_FILE_VERIFIED",
         "FAILED_QA_REPAIRABLE",
         "FAILED_QA_REGENERATE",
-        "TARGET_FORBIDS_TRANSPARENCY"
+        "TARGET_FORBIDS_TRANSPARENCY",
+        "EDIT_PRESERVE_ALPHA_UNVERIFIED"
       ]
     },
     "target_compliant": {"type": "boolean"}

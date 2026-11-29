@@ -1,10 +1,12 @@
 # PROJECT HANDOFF — Marla Transparency Assurance SKL-0004 v2
 
 **Prepared:** 27 August 2026  
-**Updated:** 25 November 2026 (Australia/Perth)  
+**Updated:** 29 November 2026 (Australia/Perth)  
 **Project:** `cowlsly-skill_transparency_SKL-0004-v2.0`  
-**Status:** Active development, pre-release alpha (`2.0.0a5`)  
+**Status:** Active development, pre-release alpha (`2.0.0a6`)  
 **Primary goal:** Turn transparency handling into a target-aware, verifiable, repair-before-regeneration assurance system for Marla-AI and downstream repo workflows.
+
+**29 November 2026, ~8:40 PM AWST (finisher run).** Stacked branch `finisher/p1-edit-preserve-alpha-diff` on `finisher/p1-corrupt-and-bomb-guards` adds `transparency_assurance/alpha_diff.py` and an `EDIT_PRESERVE_ALPHA` gate: the edited output's alpha is diffed against the pre-edit source (`--source`/`--reference`, decoded with the guarded loader). Dimension mismatch, lost alpha, and max-delta / changed-fraction / opaque-mask-IoU breaches fail with stable codes; a request with no usable source yields `EDIT_PRESERVE_ALPHA_UNVERIFIED` (never compliant). 44 generated tests, 154 total. Package `2.0.0a6`. Merge order: #3 → #4 → #5 → #6.
 
 **29 November 2026 (finisher run, AWST).** Stacked branch `finisher/p1-corrupt-and-bomb-guards` on `finisher/p1-fixture-corpus-and-lockfile` adds `transparency_assurance/safe_image.py`, a guarded loader used by the validator, repair and contact-sheet paths, plus 45 generated corrupt/truncated/decompression-bomb tests. Package `2.0.0a5`. Fixes uncaught `OSError` crashes on valid-CRC corrupt PNGs and truncated JPEGs.
 
@@ -164,7 +166,7 @@ Do not promote to production-ready v2 until these are solid.
 - ICC preservation tests
 - [x] corrupt/truncated image tests (`tests/test_safe_image.py`, `2.0.0a5`)
 - [x] decompression-bomb guard tests (configurable inclusive `max_pixels`, `2.0.0a5`)
-- `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation
+- [x] `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation (`transparency_assurance/alpha_diff.py`, `--source`, `2.0.0a6`; thresholds not yet calibrated per mode/profile, first frame only)
 - [x] dependency pinning / lockfile (`requirements.lock`, `requirements-dev.lock`)
 - release cleanup and reproducibility
 
