@@ -10,7 +10,7 @@ from .composite import DEFAULT_BACKGROUNDS, make_contact_sheet
 from .metadata_policy import POLICIES, REPORT
 from .profiles import PROFILES
 from .repair import boundary_connected_flat_repair
-from .safe_image import DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
+from .safe_image import DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
 from .validator import inspect_asset, report_without_asset_bytes, write_report
 
 
@@ -92,6 +92,7 @@ def _inspect(args: argparse.Namespace) -> dict:
         metadata_policy=args.metadata_policy,
         metadata_source=args.metadata_source,
         allow_sensitive_metadata=args.allow_sensitive_metadata,
+        max_input_bytes=args.max_input_bytes,
     )
 
 
@@ -107,6 +108,7 @@ def main() -> None:
     validate = sub.add_parser("validate", help="Validate an asset against a target profile")
     validate.add_argument("asset")
     validate.add_argument("--max-pixels", type=_positive_int, default=DEFAULT_MAX_PIXELS, help="Decompression-bomb guard: maximum declared width*height")
+    validate.add_argument("--max-input-bytes", type=_positive_int, default=DEFAULT_MAX_INPUT_BYTES, help="Maximum file size read into memory, for the asset and any source (default 256 MiB)")
     validate.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     validate.add_argument("--json", dest="json_path")
     _add_edit_alpha_options(validate)
@@ -116,6 +118,7 @@ def main() -> None:
     attest = sub.add_parser("attest", help="Write a machine-readable QA attestation")
     attest.add_argument("asset")
     attest.add_argument("--max-pixels", type=_positive_int, default=DEFAULT_MAX_PIXELS, help="Decompression-bomb guard: maximum declared width*height")
+    attest.add_argument("--max-input-bytes", type=_positive_int, default=DEFAULT_MAX_INPUT_BYTES, help="Maximum file size read into memory, for the asset and any source (default 256 MiB)")
     attest.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     attest.add_argument("--json", dest="json_path", required=True)
     _add_edit_alpha_options(attest)
@@ -125,11 +128,13 @@ def main() -> None:
     sheet = sub.add_parser("contact-sheet", help="Create linear-light QA composites on contrasting backgrounds")
     sheet.add_argument("asset")
     sheet.add_argument("--max-pixels", type=_positive_int, default=DEFAULT_MAX_PIXELS, help="Decompression-bomb guard: maximum declared width*height")
+    sheet.add_argument("--max-input-bytes", type=_positive_int, default=DEFAULT_MAX_INPUT_BYTES, help="Maximum file size read into memory, for the asset and any source (default 256 MiB)")
     sheet.add_argument("--output", required=True)
 
     repair = sub.add_parser("repair", help="Conservatively repair a flat boundary-connected background")
     repair.add_argument("asset")
     repair.add_argument("--max-pixels", type=_positive_int, default=DEFAULT_MAX_PIXELS, help="Decompression-bomb guard: maximum declared width*height")
+    repair.add_argument("--max-input-bytes", type=_positive_int, default=DEFAULT_MAX_INPUT_BYTES, help="Maximum file size read into memory, for the asset and any source (default 256 MiB)")
     repair.add_argument("--output", required=True)
     repair.add_argument("--tolerance", type=float, default=18.0)
 
@@ -170,7 +175,7 @@ def main() -> None:
 
     if args.command == "contact-sheet":
         try:
-            im = load_image_guarded(args.asset, max_pixels=args.max_pixels).image
+            im = load_image_guarded(args.asset, max_pixels=args.max_pixels, max_input_bytes=args.max_input_bytes).image
         except ImageLoadError as exc:
             _load_failure(exc)
         output = make_contact_sheet(im, DEFAULT_BACKGROUNDS, args.output)
@@ -179,7 +184,9 @@ def main() -> None:
 
     if args.command == "repair":
         try:
-            result = boundary_connected_flat_repair(args.asset, args.output, args.tolerance, max_pixels=args.max_pixels)
+            result = boundary_connected_flat_repair(
+                args.asset, args.output, args.tolerance, max_pixels=args.max_pixels, max_input_bytes=args.max_input_bytes
+            )
         except ImageLoadError as exc:
             _load_failure(exc)
         print(json.dumps(result, indent=2, sort_keys=True))

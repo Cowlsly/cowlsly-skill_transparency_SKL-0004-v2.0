@@ -27,7 +27,7 @@ import numpy as np
 from PIL import Image
 
 from .animation import AnimationBudget, AnimationError, open_frames
-from .safe_image import ImageLoadError, _validate_limit, load_image_guarded
+from .safe_image import ImageLoadError, _validate_limit, load_image_guarded, read_input_bounded
 
 # Stable result codes. Callers and attestations should key off these, not reason text.
 ALPHA_PRESERVED = "ALPHA_PRESERVED"
@@ -214,6 +214,7 @@ def compare_alpha_files(
     max_pixels: int | None = None,
     output_data: bytes | None = None,
     animation_budget: AnimationBudget | None = None,
+    max_input_bytes: int | None = None,
 ) -> AlphaDiffResult:
     """Load the pre-edit source through the guarded loader and compare against ``output``.
 
@@ -231,9 +232,22 @@ def compare_alpha_files(
         )
     path = Path(source_path)
     base["source_path"] = str(path)
-    if not path.exists() or not path.is_file():
-        return unverified(SOURCE_NOT_ACCESSIBLE, "Pre-edit source image does not exist or is not a regular file", base)
-    data = path.read_bytes()
+    try:
+        if not path.exists() or not path.is_file():
+            return unverified(SOURCE_NOT_ACCESSIBLE, "Pre-edit source image does not exist or is not a regular file", base)
+        data = read_input_bounded(path, max_input_bytes)
+    except ImageLoadError as exc:  # INPUT_TOO_LARGE: refused before buffering
+        return unverified(
+            SOURCE_LOAD_FAILED,
+            f"Pre-edit source image refused: {exc.detail}",
+            {**base, "source_load_failure_code": exc.code},
+        )
+    except OSError as exc:  # permissions, removed after the check, I/O errors
+        return unverified(
+            SOURCE_NOT_ACCESSIBLE,
+            f"Pre-edit source image could not be read ({type(exc).__name__}); alpha preservation is unverified",
+            base,
+        )
     base["source_sha256"] = hashlib.sha256(data).hexdigest()
     try:
         loaded = load_image_guarded(data, max_pixels=max_pixels)

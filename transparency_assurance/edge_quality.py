@@ -51,12 +51,38 @@ def _angdiff(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.minimum(d, 360.0 - d)
 
 
+INWARD_STEPS = 12
+# Mean luma by which ring pixels must exceed their inward subject sample before
+# composite-on-black brightness is counted as halo evidence.
+RING_INWARD_GAP_MIN = 20.0
+
+
+def _boundary(mask: np.ndarray) -> np.ndarray:
+    """Mask pixels with at least one 8-neighbour outside the mask (image border excluded)."""
+    padded = np.pad(mask, 1, mode="edge")
+    h, w = mask.shape
+    interior = np.ones_like(mask)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dy or dx:
+                interior &= padded[1 + dy:1 + dy + h, 1 + dx:1 + dx + w]
+    return mask & ~interior
+
+
 def _dilate(mask: np.ndarray, radius: int) -> np.ndarray:
+    """Disk dilation. Exact, but only boundary pixels are expanded.
+
+    The nearest mask pixel to any outside point always has an 8-neighbour outside the
+    mask (a step toward the point would otherwise be closer), so expanding the boundary
+    alone gives the same result at O(perimeter x disk) instead of O(area x disk) cost.
+    """
     if radius <= 0:
         return mask.copy()
     h, w = mask.shape
     out = mask.copy()
-    ys, xs = np.where(mask)
+    ys, xs = np.where(_boundary(mask))
+    if not len(ys):
+        return out
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
             if dy * dy + dx * dx > radius * radius:
@@ -192,18 +218,43 @@ def evaluate_edge_quality(image: Image.Image, *, transparency_forbidden: bool = 
     inward_luma = np.full(ey.shape, core_luma, dtype=np.float32)
     inward_hue = np.full(ey.shape, core_hue if core_hue is not None else 0.0, dtype=np.float32)
     inward_chroma = np.full(ey.shape, core_chroma, dtype=np.float32)
-    for i, (y, x) in enumerate(zip(ey, ex)):
-        # Walk a few pixels toward the subject centre and sample the first core-like pixel.
-        vy, vx = float(cy) - y, float(cx) - x
-        norm = (vy * vy + vx * vx) ** 0.5 or 1.0
-        for step in (1, 2, 3, 4, 5):
-            yy = int(round(y + vy / norm * step))
-            xx = int(round(x + vx / norm * step))
-            if 0 <= yy < h and 0 <= xx < w and alpha[yy, xx] >= max(32, int(alpha[y, x])):
-                inward_luma[i] = luma[yy, xx]
-                inward_hue[i] = hue[yy, xx]
-                inward_chroma[i] = chroma[yy, xx]
-                break
+    # Walk toward the subject centre. Prefer the first core pixel (alpha >= 250) within
+    # INWARD_STEPS; otherwise the highest-alpha pixel strictly above the fringe pixel's own
+    # alpha. Equal-alpha neighbours belong to the same fringe band and are skipped, so a
+    # multi-pixel contaminated ring is compared against the subject, not against itself.
+    # Fallback (nothing higher reachable): the global core colour set above.
+    vy = float(cy) - ey
+    vx = float(cx) - ex
+    norm = np.sqrt(vy * vy + vx * vx)
+    norm[norm == 0] = 1.0
+    uy, ux = vy / norm, vx / norm
+    own_alpha = alpha[ey, ex].astype(np.int16)
+    found_core = np.zeros(ey.shape, dtype=bool)
+    best_alpha = own_alpha.copy()
+    best_y = np.full(ey.shape, -1, dtype=np.int64)
+    best_x = np.full(ey.shape, -1, dtype=np.int64)
+    core_y = np.full(ey.shape, -1, dtype=np.int64)
+    core_x = np.full(ey.shape, -1, dtype=np.int64)
+    for step in range(1, INWARD_STEPS + 1):
+        yy = np.rint(ey + uy * step).astype(np.int64)
+        xx = np.rint(ex + ux * step).astype(np.int64)
+        inside = (yy >= 0) & (yy < h) & (xx >= 0) & (xx < w)
+        a = np.zeros(ey.shape, dtype=np.int16)
+        a[inside] = alpha[yy[inside], xx[inside]]
+        new_core = inside & ~found_core & (a >= 250)
+        core_y[new_core], core_x[new_core] = yy[new_core], xx[new_core]
+        found_core |= new_core
+        higher = inside & ~found_core & (a > best_alpha) & (a >= 32)
+        best_alpha[higher] = a[higher]
+        best_y[higher], best_x[higher] = yy[higher], xx[higher]
+        if found_core.all():
+            break
+    use_y = np.where(found_core, core_y, best_y)
+    use_x = np.where(found_core, core_x, best_x)
+    sampled = use_y >= 0
+    inward_luma[sampled] = luma[use_y[sampled], use_x[sampled]]
+    inward_hue[sampled] = hue[use_y[sampled], use_x[sampled]]
+    inward_chroma[sampled] = chroma[use_y[sampled], use_x[sampled]]
 
     edge_luma = luma[ey, ex]
     edge_chroma = chroma[ey, ex]
@@ -282,7 +333,16 @@ def evaluate_edge_quality(image: Image.Image, *, transparency_forbidden: bool = 
     else:
         ring_black_luma = 0.0
         ring_black_chroma = 0.0
-    if ring_black_luma >= 55.0 and ring_black_chroma <= 40.0 and falloff_px <= 4:
+    # Absolute brightness on black is not matte evidence by itself: a white/grey subject
+    # with ordinary antialiasing is bright on black too. Require the fringe colour to be
+    # brighter than the inward subject colour it was compared against.
+    ring_in_edge = ring[ey, ex]
+    if int(ring_in_edge.sum()):
+        ring_inward_gap = float(np.mean(edge_luma[ring_in_edge] - inward_luma[ring_in_edge]))
+    else:
+        ring_inward_gap = 0.0
+    fringe_mismatch = ring_inward_gap >= RING_INWARD_GAP_MIN
+    if ring_black_luma >= 55.0 and ring_black_chroma <= 40.0 and falloff_px <= 4 and fringe_mismatch:
         halo_score = max(halo_score, 0.55)
 
     metrics: dict[str, Any] = {
@@ -298,6 +358,7 @@ def evaluate_edge_quality(image: Image.Image, *, transparency_forbidden: bool = 
         "thin_strand_fraction": round(thin_fraction, 4),
         "transition_density": round(transition_density, 4),
         "ring_black_luma": round(ring_black_luma, 2),
+        "ring_inward_luma_gap": round(ring_inward_gap, 2),
         "core_luma": round(core_luma, 2),
         "interior_core": round(interior_core, 4),
         "soft_wrap_sides": int(soft_wrap_sides),
@@ -359,7 +420,7 @@ def evaluate_edge_quality(image: Image.Image, *, transparency_forbidden: bool = 
             {**metrics, "edge_mode": "glow"},
         )
 
-    if halo_score >= 0.22 or (ring_black_luma >= 60.0 and falloff_px <= 3):
+    if halo_score >= 0.22 or (ring_black_luma >= 60.0 and falloff_px <= 3 and fringe_mismatch):
         # Ambiguous but brighter-than-subject neutral fringe: fail closed.
         return EdgeQualityResult(
             "FAIL",

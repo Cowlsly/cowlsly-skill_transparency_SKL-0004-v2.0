@@ -125,13 +125,29 @@ def build_once(out_dir: Path, epoch: int) -> list[Path]:
     return artefacts
 
 
+# Release artefact names the output directory may hold; anything matching is replaced on
+# every build so dist/* never mixes old, unchecked artefacts with the verified set.
+STALE_PATTERNS = ("*.whl", "*.tar.gz", "SHA256SUMS")
+
+
+def remove_stale_artefacts(outdir: Path) -> list[str]:
+    """Delete previous wheels/sdists/SHA256SUMS from ``outdir``; return the removed names."""
+    removed = []
+    for pattern in STALE_PATTERNS:
+        for path in sorted(outdir.glob(pattern)):
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+                removed.append(path.name)
+    return sorted(removed)
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--outdir", default=str(ROOT / "dist"), help="where to write the verified artefacts (default: dist/)")
+    parser.add_argument("--outdir", default=str(ROOT / "dist"), help="where to write the verified artefacts (default: dist/); existing *.whl, *.tar.gz and SHA256SUMS there are removed first")
     parser.add_argument("--source-date-epoch", help="override SOURCE_DATE_EPOCH (default: HEAD committer time)")
     parser.add_argument("--once", action="store_true", help="build once without the reproducibility comparison")
     parser.add_argument("--require-clean", action="store_true", help="fail if tracked files have uncommitted changes")
@@ -157,6 +173,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: not reproducible: {', '.join(mismatched)}", file=sys.stderr)
                 return 1
         outdir.mkdir(parents=True, exist_ok=True)
+        removed = remove_stale_artefacts(outdir)
+        for name in removed:
+            print(f"removed stale artefact: {name}", file=sys.stderr)
         lines = []
         for artefact in first:
             shutil.copyfile(artefact, outdir / artefact.name)

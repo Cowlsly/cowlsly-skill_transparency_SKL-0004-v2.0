@@ -92,6 +92,11 @@ APNG_FIRST_FRAME_NOTE = (
     "APNG with {n} frames: source-representation parsing does not decode frames; "
     "per-frame alpha is checked by the ANIMATION_ALPHA gate."
 )
+APNG_SEPARATE_DEFAULT_NOTE = (
+    "APNG with a separate default image plus {n} animation frame(s): the default image is not "
+    "part of the animation; source-representation parsing does not decode frames; "
+    "per-frame alpha is checked by the ANIMATION_ALPHA gate."
+)
 MULTI_FRAME_NOTE = (
     "Multi-frame {fmt} with {n} frames: source-representation parsing does not decode frames; "
     "per-frame alpha is checked by the ANIMATION_ALPHA gate."
@@ -149,6 +154,7 @@ def scan_png_chunks(data: bytes, *, max_chunks: int = MAX_CHUNKS) -> ChunkScan:
         return scan
     pos = 8
     total = len(data)
+    view = memoryview(data)
     while True:
         if pos == total:
             scan.add_issue(IEND_MISSING)
@@ -175,7 +181,8 @@ def scan_png_chunks(data: bytes, *, max_chunks: int = MAX_CHUNKS) -> ChunkScan:
             # Partial payloads are never interpreted.
             return scan
         (crc,) = struct.unpack(">I", data[end:end + 4])
-        crc_ok = (zlib.crc32(raw_type + data[start:end]) & 0xFFFFFFFF) == crc
+        # Incremental CRC over a memoryview: no payload copies (IDAT may approach 2 GiB).
+        crc_ok = (zlib.crc32(view[start:end], zlib.crc32(raw_type)) & 0xFFFFFFFF) == crc
         if not crc_ok:
             scan.add_issue(CRC_MISMATCH)
         keep = MAX_ICC_COMPRESSED_BYTES if ctype == "iCCP" else _KEEP.get(ctype)
@@ -299,7 +306,8 @@ def _describe_png(data: bytes) -> dict[str, Any]:
                     issue(INVALID_BIT_DEPTH)
             rep.update({
                 "bit_depth": bit_depth,
-                "color_type": color_type,
+                # Unsupported raw values (e.g. 5) are reported as IHDR_INVALID, not echoed.
+                "color_type": color_type if spec is not None else None,
                 "color_type_name": color_type_name,
                 "channels": channels,
                 "interlace": {0: "none", 1: "adam7"}.get(interlace, "invalid"),
@@ -430,28 +438,30 @@ def _describe_png(data: bytes) -> dict[str, Any]:
             else:
                 first_idat = types.index("IDAT") if "IDAT" in types else None
                 first_fctl = types.index("fcTL") if "fcTL" in types else None
+                default_is_first = first_fctl is not None and first_idat is not None and first_fctl < first_idat
+                # A default image outside the animation is an extra, distinct image: even
+                # acTL.num_frames == 1 then means two images, only one of which is the default.
+                images = num_frames + (0 if default_is_first else 1)
                 anim.update({
-                    "is_animated": num_frames > 1,
+                    "is_animated": images > 1,
                     "frame_count": num_frames,
                     "num_plays": num_plays,
-                    "default_image_is_first_frame": (
-                        first_fctl is not None and first_idat is not None and first_fctl < first_idat
-                    ),
+                    "default_image_is_first_frame": default_is_first,
                 })
                 if scan.complete and len(fctl) != num_frames:
                     issue(FRAME_COUNT_MISMATCH)
-                if num_frames > 1:
-                    anim["note"] = APNG_FIRST_FRAME_NOTE.format(n=num_frames)
+                if images > 1:
+                    if default_is_first:
+                        anim["note"] = APNG_FIRST_FRAME_NOTE.format(n=num_frames)
+                    else:
+                        anim["note"] = APNG_SEPARATE_DEFAULT_NOTE.format(n=num_frames)
                     rep["notes"].append(anim["note"])
 
     if scan.complete and "IDAT" not in types:
         issue(IDAT_MISSING)
 
     idat = by_type.get("IDAT", [])
-    ordered_types: list[str] = []
-    for t in types:
-        if t not in ordered_types:
-            ordered_types.append(t)
+    ordered_types = list(dict.fromkeys(types))  # O(n), insertion-ordered
     rep["chunks"] = {
         "count": len(chunks),
         "types": ordered_types,
