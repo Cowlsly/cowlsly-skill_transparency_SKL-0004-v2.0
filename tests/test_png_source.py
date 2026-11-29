@@ -602,4 +602,4 @@ def test_non_png_load_failure_has_no_source_representation(tmp_path):
 
 def test_report_validator_version_bumped():
     from transparency_assurance import __version__
-    assert __version__ == "2.0.0a8"
+    assert __version__ == "2.0.0a9"

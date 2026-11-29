@@ -14,6 +14,7 @@ from .alpha_diff import AlphaDiffThresholds, compare_alpha_files
 from .animation import UNINSPECTABLE_CODES, AnimationBudget, validate_animation_alpha
 from .checkerboard import detect_baked_checkerboard
 from .edge_quality import evaluate_edge_quality
+from .metadata_policy import REPORT, evaluate_metadata_policy
 from .png_source import describe_source_representation
 from .profiles import TransparencyPolicy, get_profile
 from .safe_image import DECOMPRESSION_BOMB, DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
@@ -23,6 +24,8 @@ MAX_PIXELS = DEFAULT_MAX_PIXELS
 EDIT_PRESERVE_ALPHA_GATE = "EDIT_PRESERVE_ALPHA"
 EDIT_PRESERVE_ALPHA_UNVERIFIED = "EDIT_PRESERVE_ALPHA_UNVERIFIED"
 ANIMATION_ALPHA_GATE = "ANIMATION_ALPHA"
+METADATA_POLICY_GATE = "METADATA_POLICY"
+METADATA_POLICY_UNVERIFIED = "METADATA_POLICY_UNVERIFIED"
 
 
 def _set_animation_status(representation: dict[str, Any] | None, validated: int, note: str) -> None:
@@ -57,6 +60,9 @@ def inspect_asset(
     alpha_thresholds: AlphaDiffThresholds | None = None,
     max_frames: int | None = None,
     max_total_frame_pixels: int | None = None,
+    metadata_policy: str = REPORT,
+    metadata_source: str | Path | None = None,
+    allow_sensitive_metadata: bool = False,
 ) -> dict[str, Any]:
     """Run deterministic QA on asset bytes.
 
@@ -76,6 +82,14 @@ def inspect_asset(
     ``4 * max_pixels``). Exceeding the budget or a frame decode failure fails closed
     (``FAILED_QA_REGENERATE``). With an animated edit, ``EDIT_PRESERVE_ALPHA`` compares
     frame by frame. Single-frame inputs report ``ANIMATION_ALPHA=NOT_APPLICABLE``.
+
+    Every decodable input gets a ``METADATA_POLICY`` gate and a top-level ``metadata``
+    object (see :mod:`transparency_assurance.metadata_policy`): an EXIF/XMP/IPTC/text/ICC
+    inventory of the output (and of ``metadata_source``, which defaults to ``edit_source``)
+    under ``metadata_policy`` = ``report`` (default) / ``strip`` / ``preserve``. GPS,
+    location and device-serial metadata fail the gate unless ``allow_sensitive_metadata``.
+    ``preserve`` without a usable source is ``UNVERIFIED``: ``target_compliant`` is False
+    and, if nothing else failed, the state is ``METADATA_POLICY_UNVERIFIED``.
     """
     path = Path(path)
     profile = get_profile(profile_name)
@@ -284,6 +298,31 @@ def inspect_asset(
     else:
         report["gates"][ANIMATION_ALPHA_GATE] = _not_applicable("Single-frame image", {"frame_count": 1})
 
+    meta = evaluate_metadata_policy(
+        data,
+        metadata_policy,
+        output_image=im,
+        source=metadata_source if metadata_source is not None else edit_source,
+        allow_sensitive=allow_sensitive_metadata,
+    )
+    report["metadata"] = meta.as_dict()
+    report["gates"][METADATA_POLICY_GATE] = _state(
+        None if meta.status == "UNVERIFIED" else meta.status == "PASS",
+        meta.reason,
+        {
+            "metadata_code": meta.code,
+            "policy": meta.policy,
+            "failure_codes": meta.failure_codes,
+            "output_kinds": [k for k in ("exif", "xmp", "iptc", "text") if meta.output[k]["present"]],
+            "icc_present": meta.output["icc"]["present"],
+            "sensitive_categories": meta.output["sensitive_categories"],
+        },
+    )
+    report["warnings"].extend(meta.warnings)
+    metadata_unverified = meta.status == "UNVERIFIED"
+    if metadata_unverified:
+        report["warnings"].append(meta.reason)
+
     edit_unverified = False
     if edit_requested:
         diff = compare_alpha_files(
@@ -303,12 +342,14 @@ def inspect_asset(
         for name, gate in report["gates"].items()
         if name not in {"SEMANTIC_TRANSPARENCY"}
     )
-    report["target_compliant"] = bool(target_ok and not hard_fail and not edit_unverified)
+    report["target_compliant"] = bool(target_ok and not hard_fail and not edit_unverified and not metadata_unverified)
     if report["target_compliant"]:
         report["capability_state"] = "VERIFIED_TARGET_COMPLIANT"
     elif edit_unverified and target_ok and not hard_fail:
         # Every inspected gate passed, but the requested edit contract could not be measured.
         report["capability_state"] = EDIT_PRESERVE_ALPHA_UNVERIFIED
+    elif metadata_unverified and target_ok and not hard_fail:
+        report["capability_state"] = METADATA_POLICY_UNVERIFIED
     elif report["gates"]["FILE_IDENTITY"]["status"] == "FAIL" or animation_uninspectable:
         report["capability_state"] = "FAILED_QA_REGENERATE"
     else:
@@ -328,6 +369,7 @@ UNVERIFIED_WHEN_BYTES_UNAVAILABLE = (
     "ROUND_TRIP",
     "TARGET_CONTRACT",
     ANIMATION_ALPHA_GATE,
+    METADATA_POLICY_GATE,
 )
 
 

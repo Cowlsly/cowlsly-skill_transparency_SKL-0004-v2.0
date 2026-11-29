@@ -1,5 +1,35 @@
 # Changelog
 
+## 2.0.0-alpha.9
+
+### Added
+- `transparency_assurance.metadata_policy`: deterministic EXIF/XMP/IPTC/text metadata inventory and policy. `describe_metadata()` walks container structure only (no pixel decode): PNG chunks (`eXIf`, `tEXt`/`zTXt`/`iTXt`, `XML:com.adobe.xmp`, legacy `Raw profile type exif|app1|xmp|iptc|8bim`, `iCCP`), WebP RIFF chunks (`EXIF`, `XMP `, `ICCP`) and JPEG markers up to SOS (APP1 Exif, APP1 XMP and extended XMP, APP2 `ICC_PROFILE` reassembled across segments, APP13 Photoshop/IPTC, COM). Other formats (e.g. GIF) fall back to Pillow `info`.
+- Bounded EXIF IFD walk (`parse_exif()`): IFD0/IFD1, Exif, GPS and Interop IFDs, little/big endian, at most 16 IFDs and 1024 entries each, loop-safe. Reports tag names (`ifd0:Make`, `exif:BodySerialNumber`, `gps:0x0002`), GPS tag count and the orientation number. Malformed EXIF gives `EXIF_MALFORMED` / `EXIF_IFD_LIMIT_EXCEEDED` and never raises.
+- Inventory per kind: `exif`, `xmp` (packets, bytes, GPS), `iptc`, `text` (count, bytes, keywords, at most 64, control characters replaced), `icc` (size and SHA-256 of the decompressed profile, so PNG/WebP/JPEG copies of the same profile compare equal), `sensitive_categories` (`gps`, `location`, `device_serial`, `owner_identity`, `timestamps`, `generation_parameters` e.g. Stable Diffusion `parameters`/ComfyUI `workflow`, `edit_history`, `maker_note`, `free_text`) and `parse_issues` (`TEXT_CHUNK_MALFORMED`, `TEXT_INFLATE_FAILED` with a 4 MiB inflate cap, `TEXT_KEYWORD_LIMIT_EXCEEDED`, `XMP_SCAN_TRUNCATED`, `JPEG_STRUCTURE_INVALID`, `JPEG_SEGMENT_TRUNCATED`, `JPEG_SEGMENT_LIMIT_EXCEEDED`, `RIFF_CHUNK_TRUNCATED`, `RIFF_CHUNK_LIMIT_EXCEEDED`, `PNG_SCAN_INCOMPLETE`). Metadata values (GPS coordinates, serials, names, prompts, comments) are never copied into reports or attestations.
+- `METADATA_POLICY` gate and a top-level `metadata` report object (`policy`, `status`, `code`, `failure_codes`, `reason`, `allow_sensitive`, `source_path`, `output`, `source`, `warnings`) via `evaluate_metadata_policy()`:
+  - `report` (default): inventory only.
+  - `strip`: `EXIF_PRESENT` / `XMP_PRESENT` / `IPTC_PRESENT` / `TEXT_PRESENT` fail (`METADATA_NOT_STRIPPED`). ICC profiles are colour data and are allowed.
+  - `preserve`: every kind present in the source must be in the output (`EXIF_LOST` / `XMP_LOST` / `IPTC_LOST` / `TEXT_LOST`, code `METADATA_LOST`) and the ICC profile must be byte-identical (`ICC_LOST`, `ICC_CHANGED`). Without a usable source the gate is `UNVERIFIED` (`METADATA_SOURCE_NOT_PROVIDED` / `METADATA_SOURCE_NOT_ACCESSIBLE`), `target_compliant` is False and the state is the new `METADATA_POLICY_UNVERIFIED`.
+  - Under every policy, GPS, location or device-serial metadata in the output fails (`GPS_PRESENT`, `LOCATION_PRESENT`, `DEVICE_SERIAL_PRESENT`, code `SENSITIVE_METADATA_PRESENT`) unless `allow_sensitive_metadata=True`. Other categories add a warning only.
+  - With a source: a rotating EXIF orientation (5-8) dropped from a non-square output whose dimensions were not swapped fails `ORIENTATION_LOST`; other dropped orientations warn. Under `report`/`strip`, a source ICC profile missing from the output adds an `ICC_LOST` warning.
+- `inspect_asset(..., metadata_policy=, metadata_source=, allow_sensitive_metadata=)`; `metadata_source` defaults to `edit_source`. CLI `--metadata-policy {report,strip,preserve}`, `--metadata-source` (does not enable `EDIT_PRESERVE_ALPHA`) and `--allow-sensitive-metadata` on `validate` and `attest`; `attest` prints `metadata_code`.
+- `transparency unavailable` reports `METADATA_POLICY` as `UNVERIFIED`.
+- Attestation schema: `metadata` object with enums for policy, codes, failure codes, parser and categories; `METADATA_POLICY_UNVERIFIED` capability state. Asset-contract schema: `metadata_policy` is now `report` / `strip` / `preserve` / null.
+- `tests/test_metadata_policy.py`: 110 in-code generated positive/negative tests (403 total). Covers clean PNG/WebP/JPEG, EXIF with GPS/serial/orientation in all three containers, `Exif\0\0`-prefixed and big-endian EXIF, malformed and looping IFDs, XMP in PNG iTXt (compressed and plain)/WebP/JPEG/extended XMP, text keyword categories, zTXt/iTXt, malformed text chunks, an inflate bomb, legacy raw profiles, keyword limits and sanitising, JPEG COM/IPTC, the GIF fallback, truncated PNG/WebP/JPEG, the JPEG segment limit, determinism, no value leakage, all three policies, `allow_sensitive`, orientation loss vs. baked rotation, ICC detection/hash across containers, multi-segment JPEG ICC, ICC lost/changed, `repair` ICC preservation, schema conformance and the CLI flags.
+
+### Changed
+- `repair` (`boundary_connected_flat_repair`) now carries the source ICC profile into its output and reports `icc_profile_preserved` and `metadata_stripped: true`. It still writes no EXIF/XMP/text metadata.
+- Package version `2.0.0a9`.
+
+### Notes
+- Default behaviour change: an output carrying GPS, location or device-serial metadata now fails `METADATA_POLICY` (and so is not target-compliant) even under the default `report` policy. Use `--allow-sensitive-metadata` when that metadata is intended.
+- Sensitive-category detection is name-based (EXIF tag ids, XMP property names, PNG text keywords); it does not read values, so a GPS IFD or XMP GPS property counts even if empty. IPTC blocks are not parsed and are always treated as `owner_identity`.
+
+### Still experimental
+- ICC normalisation (deliberate conversion to sRGB) is not implemented; only presence/identity is checked.
+- Per-mode/profile calibration of alpha-diff thresholds and of the edge-QA halo heuristic.
+- Semantic visual grading and a measured false-acceptance benchmark.
+
 ## 2.0.0-alpha.8
 
 ### Added
