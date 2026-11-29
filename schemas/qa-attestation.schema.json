@@ -32,7 +32,7 @@
     "load_failure_code": {"type": "string"},
     "source_representation": {
       "type": "object",
-      "description": "How the source stores colour and transparency. PNG is parsed from chunks (parser=png_chunks, also for PNGs that failed to decode); other formats use Pillow info (parser=pillow_info). Multi-frame/APNG sources validate only the first frame's alpha.",
+      "description": "How the source stores colour and transparency. PNG is parsed from chunks (parser=png_chunks, also for PNGs that failed to decode); other formats use Pillow info (parser=pillow_info). For animated sources, animation.validated_frames records how many composited frames inspect_asset actually validated (null when produced by the parser alone); see animation_alpha.",
       "required": ["container", "parser", "complete", "bit_depth", "color_type", "color_type_name", "channels", "interlace", "has_alpha_channel", "palette_entries", "trns", "transparency_mechanism", "color_profile", "animation", "chunks", "parse_issues", "notes"],
       "properties": {
         "container": {"type": ["string", "null"]},
@@ -81,7 +81,7 @@
             "num_plays": {"type": ["integer", "null"]},
             "fctl_chunks": {"type": "integer", "minimum": 0},
             "default_image_is_first_frame": {"type": ["boolean", "null"]},
-            "validated_frames": {"const": 1},
+            "validated_frames": {"type": ["integer", "null"], "minimum": 0},
             "note": {"type": ["string", "null"]}
           }
         },
@@ -103,14 +103,83 @@
             "ALPHA_MAX_DELTA_EXCEEDED",
             "ALPHA_CHANGED_FRACTION_EXCEEDED",
             "ALPHA_MASK_IOU_BELOW_MIN",
+            "FRAME_COUNT_MISMATCH",
             "SOURCE_NOT_PROVIDED",
             "SOURCE_NOT_ACCESSIBLE",
-            "SOURCE_LOAD_FAILED"
+            "SOURCE_LOAD_FAILED",
+            "FRAMES_NOT_VERIFIABLE",
+            "OUTPUT_FRAMES_UNAVAILABLE"
           ]
         },
         "failure_codes": {"type": "array", "items": {"type": "string"}},
         "reason": {"type": "string"},
         "metrics": {"type": "object"}
+      }
+    },
+    "animation_alpha": {
+      "type": "object",
+      "description": "Animation-aware alpha validation (multi-frame inputs only). Every composited frame is checked within the frame/pixel budget; any failing frame fails the ANIMATION_ALPHA gate.",
+      "required": ["status", "code", "failure_codes", "reason", "frame_count", "frames_validated", "first_failing_frame", "budget", "checkerboard_frames_checked", "frames"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL"]},
+        "code": {
+          "enum": [
+            "ANIMATION_ALPHA_VALID",
+            "FRAME_ALPHA_LOST",
+            "FRAME_TRANSPARENCY_FORBIDDEN",
+            "FRAME_FAKE_CHECKERBOARD",
+            "ANIMATION_FRAME_LIMIT_EXCEEDED",
+            "ANIMATION_PIXEL_BUDGET_EXCEEDED",
+            "ANIMATION_FRAME_DECODE_FAILED",
+            "ANIMATION_FRAME_SIZE_CHANGED"
+          ]
+        },
+        "failure_codes": {"type": "array", "items": {"type": "string"}},
+        "reason": {"type": "string"},
+        "frame_count": {"type": "integer", "minimum": 0},
+        "frames_validated": {"type": "integer", "minimum": 0},
+        "first_failing_frame": {"type": ["integer", "null"], "minimum": 0},
+        "budget": {
+          "type": "object",
+          "required": ["max_frames", "max_total_frame_pixels", "total_frame_pixels"],
+          "properties": {
+            "max_frames": {"type": "integer", "minimum": 1},
+            "max_total_frame_pixels": {"type": "integer", "minimum": 1},
+            "total_frame_pixels": {"type": ["integer", "null"], "minimum": 0}
+          }
+        },
+        "checkerboard_frames_checked": {"type": "integer", "minimum": 0},
+        "frames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["index", "status", "failure_codes", "mode", "has_alpha_representation", "duration_ms", "alpha_min", "alpha_max", "transparent_ratio", "partial_alpha_ratio", "opaque_ratio", "border_transparent_ratio", "meaningful_alpha", "checkerboard"],
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "status": {"enum": ["PASS", "FAIL"]},
+              "failure_codes": {"type": "array", "items": {"enum": ["FRAME_ALPHA_LOST", "FRAME_TRANSPARENCY_FORBIDDEN", "FRAME_FAKE_CHECKERBOARD"]}},
+              "mode": {"type": "string"},
+              "has_alpha_representation": {"type": "boolean"},
+              "duration_ms": {"type": ["integer", "null"]},
+              "alpha_min": {"type": "integer", "minimum": 0, "maximum": 255},
+              "alpha_max": {"type": "integer", "minimum": 0, "maximum": 255},
+              "transparent_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+              "partial_alpha_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+              "opaque_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+              "border_transparent_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+              "meaningful_alpha": {"type": "boolean"},
+              "checkerboard": {
+                "type": ["object", "null"],
+                "required": ["detected", "score", "tile_size"],
+                "properties": {
+                  "detected": {"type": "boolean"},
+                  "score": {"type": "number"},
+                  "tile_size": {"type": ["integer", "null"]}
+                }
+              }
+            }
+          }
+        }
       }
     },
     "gates": {

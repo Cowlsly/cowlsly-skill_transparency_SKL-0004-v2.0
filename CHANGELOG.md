@@ -1,5 +1,31 @@
 # Changelog
 
+## 2.0.0-alpha.8
+
+### Added
+- `transparency_assurance.animation`: animation-aware alpha validation for multi-frame inputs (APNG, animated GIF, animated WebP). Every frame is decoded as Pillow presents it (the composited canvas after dispose/blend), under the same fail-closed Pillow guard as the single-image loader, holding at most one frame (two for an alpha diff) in memory.
+- Bounded frame budget, checked on declared values before any frame after the first is decoded: `max_frames` (default 1000) and `max_total_frame_pixels` = frames x width x height (default `4 x max_pixels`, i.e. 200,000,000 at the default `max_pixels`). Both limits are inclusive. Exceeding either fails closed with `ANIMATION_FRAME_LIMIT_EXCEEDED` / `ANIMATION_PIXEL_BUDGET_EXCEEDED`; a frame that fails to decode gives `ANIMATION_FRAME_DECODE_FAILED` (or `ANIMATION_FRAME_SIZE_CHANGED`) with the frame index. All of these set `FAILED_QA_REGENERATE`.
+- Per-frame checks: `FRAME_ALPHA_LOST` (profile requires transparency and the frame has no meaningful alpha), `FRAME_TRANSPARENCY_FORBIDDEN` (forbidding profile and the frame has any non-opaque pixel) and `FRAME_FAKE_CHECKERBOARD` (baked checkerboard). Checkerboard detection shares an 8,000,000-pixel budget across frames, and identical frames reuse an earlier result. Frames past the budget report `checkerboard: null`. Edge QA still runs on frame 0 only.
+- New `ANIMATION_ALPHA` gate and a top-level `animation_alpha` report object: `status`, `code`, `failure_codes`, `frame_count`, `frames_validated`, `first_failing_frame`, `budget`, `checkerboard_frames_checked` and a per-frame summary (`index`, `status`, `failure_codes`, `mode`, `has_alpha_representation`, `duration_ms`, alpha min/max, transparent/partial/opaque/border ratios, `meaningful_alpha`, `checkerboard`). Any failing frame fails the gate. Single-frame inputs report `ANIMATION_ALPHA=NOT_APPLICABLE`; `transparency unavailable` reports it `UNVERIFIED`.
+- `EDIT_PRESERVE_ALPHA` compares frame by frame when the source or the output is animated (`compare_alpha_frames()`). Metrics add `frame_comparison`, source/output frame counts, `frames_compared`, `first_failing_frame`, `failing_frames` and a per-frame list; the top-level code is the first failing frame's code. New codes: `FRAME_COUNT_MISMATCH` (fail; includes an animated source edited into a still and the reverse), `FRAMES_NOT_VERIFIABLE` (unverified: either side over budget or a frame failed to decode) and `OUTPUT_FRAMES_UNAVAILABLE` (unverified: an animated output was passed to `compare_alpha_files()` without its bytes). Single-frame pairs keep the original comparison (`frame_comparison: "single_frame"`).
+- `inspect_asset(..., max_frames=, max_total_frame_pixels=)` and CLI `--max-frames` / `--max-total-frame-pixels` on `validate` and `attest`. `attest` also prints `animation_alpha_code` and `first_failing_frame` for animated inputs.
+- `safe_image.pillow_guard()`: the fail-closed Pillow globals context, now re-entrant (`RLock`) so a source and an output can be held open together.
+- Attestation schema: `animation_alpha` object (codes, budget, per-frame items), new `edit_alpha_diff` codes, and `source_representation.animation.validated_frames` is now an integer or null.
+- `tests/test_animation.py`: 52 in-code generated positive/negative tests (293 total). Covers all-good APNG/GIF/WebP, frame 2 losing alpha in APNG/GIF/WebP, the last failing frame, aggregated failure codes, forbidding/layer-specific/allowed profiles, checkerboard in a later frame, checkerboard budget and dedupe, frame-limit and pixel-budget boundaries (inclusive), the default budget derived from `max_pixels`, a declared million-frame `acTL`, a corrupt later `fdAT` with a valid CRC, an overstated `acTL`, composited (not delta) frames, restored Pillow globals, determinism, frame-by-frame alpha diff (pass, lost alpha on frame 2, small delta on one frame, GIF), frame-count mismatch (2/4 frames and an animated source edited into a still), animated dimension mismatch, diff over budget on either side, `OUTPUT_FRAMES_UNAVAILABLE`, schema conformance and the CLI flags.
+
+### Changed
+- The "only the first frame's alpha is validated" warning is gone. `source_representation.animation.validated_frames` now records how many frames `inspect_asset` actually validated (null when the parser runs alone, 0 when guarded decode failed), and `animation.note` states the result, e.g. `Animated PNG with 3 frames: all 3 frames validated; first failing frame 1 (FRAME_ALPHA_LOST).` A warning is added only when frames could not all be validated.
+- Package version `2.0.0a8`.
+
+### Notes
+- An animated input is target-compliant only if every frame passes. Under `repo-generic` (transparency REQUIRED), an animation with a deliberately fully opaque frame now fails `ANIMATION_ALPHA`. Use a `LAYER_SPECIFIC`/`ALLOWED` profile when that is intended.
+- Pillow merges identical consecutive APNG frames when saving; the validator checks the frames as stored in the file.
+
+### Still experimental
+- EXIF/XMP policy and ICC preservation tests.
+- Per-mode/profile calibration of alpha-diff thresholds and of the edge-QA halo heuristic.
+- Semantic visual grading and a measured false-acceptance benchmark.
+
 ## 2.0.0-alpha.7
 
 ### Added

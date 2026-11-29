@@ -10,6 +10,8 @@ from __future__ import annotations
 import io
 import threading
 import warnings
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,8 +38,9 @@ FAILURE_CODES = (
 )
 
 # Pillow's pixel limit and truncated-load switch are process globals. Serialise our
-# temporary overrides so concurrent loads cannot observe each other's settings.
-_PIL_GLOBALS_LOCK = threading.Lock()
+# temporary overrides so concurrent loads cannot observe each other's settings. Re-entrant
+# so animation-aware checks can hold two guarded images open at once (source + output).
+_PIL_GLOBALS_LOCK = threading.RLock()
 
 
 class ImageLoadError(Exception):
@@ -100,6 +103,19 @@ def load_image_guarded(source: str | Path | bytes, max_pixels: int | None = None
     if not data:
         raise ImageLoadError(EMPTY_FILE, "File is empty (0 bytes)", max_pixels=limit)
 
+    with pillow_guard(limit) as caught:
+        return _decode(data, limit, caught)
+
+
+@contextmanager
+def pillow_guard(limit: int) -> Iterator[list]:
+    """Hold Pillow's globals in the fail-closed state for the duration of a decode.
+
+    Sets ``Image.MAX_IMAGE_PIXELS = limit``, forces ``ImageFile.LOAD_TRUNCATED_IMAGES``
+    off, turns ``DecompressionBombWarning`` into an error and records other warnings in
+    the yielded list. Previous values are restored on exit. Re-entrant.
+    """
+    limit = _validate_limit(limit)
     with _PIL_GLOBALS_LOCK:
         old_max = Image.MAX_IMAGE_PIXELS
         old_truncated = ImageFile.LOAD_TRUNCATED_IMAGES
@@ -109,7 +125,7 @@ def load_image_guarded(source: str | Path | bytes, max_pixels: int | None = None
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
-                return _decode(data, limit, caught)
+                yield caught
         finally:
             Image.MAX_IMAGE_PIXELS = old_max
             ImageFile.LOAD_TRUNCATED_IMAGES = old_truncated

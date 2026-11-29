@@ -11,6 +11,7 @@ from PIL import Image
 
 from . import __version__
 from .alpha_diff import AlphaDiffThresholds, compare_alpha_files
+from .animation import UNINSPECTABLE_CODES, AnimationBudget, validate_animation_alpha
 from .checkerboard import detect_baked_checkerboard
 from .edge_quality import evaluate_edge_quality
 from .png_source import describe_source_representation
@@ -21,6 +22,20 @@ MAX_PIXELS = DEFAULT_MAX_PIXELS
 
 EDIT_PRESERVE_ALPHA_GATE = "EDIT_PRESERVE_ALPHA"
 EDIT_PRESERVE_ALPHA_UNVERIFIED = "EDIT_PRESERVE_ALPHA_UNVERIFIED"
+ANIMATION_ALPHA_GATE = "ANIMATION_ALPHA"
+
+
+def _set_animation_status(representation: dict[str, Any] | None, validated: int, note: str) -> None:
+    """Record how many frames were actually validated, replacing the parser's note."""
+    if not representation or not representation["animation"]["is_animated"]:
+        return
+    anim = representation["animation"]
+    old = anim.get("note")
+    anim["validated_frames"] = validated
+    anim["note"] = note
+    representation["notes"] = [note if n == old else n for n in representation["notes"]]
+    if note not in representation["notes"]:
+        representation["notes"].append(note)
 
 
 def _state(value: bool | None, reason: str, metrics: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -40,6 +55,8 @@ def inspect_asset(
     edit_preserve_alpha: bool = False,
     edit_source: str | Path | None = None,
     alpha_thresholds: AlphaDiffThresholds | None = None,
+    max_frames: int | None = None,
+    max_total_frame_pixels: int | None = None,
 ) -> dict[str, Any]:
     """Run deterministic QA on asset bytes.
 
@@ -52,6 +69,13 @@ def inspect_asset(
     the same guarded loader and ``max_pixels``) using ``alpha_thresholds``. Without a
     usable source the gate is ``UNVERIFIED``, ``target_compliant`` is False and the
     capability state is ``EDIT_PRESERVE_ALPHA_UNVERIFIED`` rather than a verified state.
+
+    Multi-frame inputs (APNG, animated GIF/WebP) add the ``ANIMATION_ALPHA`` gate and a
+    top-level ``animation_alpha`` object: every composited frame is checked, bounded by
+    ``max_frames`` and ``max_total_frame_pixels`` (frames x width x height; default
+    ``4 * max_pixels``). Exceeding the budget or a frame decode failure fails closed
+    (``FAILED_QA_REGENERATE``). With an animated edit, ``EDIT_PRESERVE_ALPHA`` compares
+    frame by frame. Single-frame inputs report ``ANIMATION_ALPHA=NOT_APPLICABLE``.
     """
     path = Path(path)
     profile = get_profile(profile_name)
@@ -79,6 +103,7 @@ def inspect_asset(
     report["file_size_bytes"] = len(data)
 
     limit = MAX_PIXELS if max_pixels is None else max_pixels
+    budget = AnimationBudget.for_max_pixels(limit, max_frames=max_frames, max_total_frame_pixels=max_total_frame_pixels)
     try:
         loaded = load_image_guarded(data, max_pixels=limit)
     except ImageLoadError as exc:
@@ -92,6 +117,7 @@ def inspect_asset(
         representation = describe_source_representation(data)
         if representation is not None:
             report["source_representation"] = representation
+            _set_animation_status(representation, 0, "Animated source failed guarded decode; no frames were validated.")
         if edit_requested:
             report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(None, "Edited output failed guarded decode; alpha preservation not measured")
         report["capability_state"] = "FAILED_QA_REGENERATE"
@@ -116,8 +142,6 @@ def inspect_asset(
     })
     representation = describe_source_representation(data, im)
     report["source_representation"] = representation
-    if representation["animation"]["note"]:
-        report["warnings"].append(representation["animation"]["note"])
     if representation["parse_issues"]:
         # Decodable but structurally irregular (e.g. missing IEND, bad ancillary CRC).
         report["warnings"].append("PNG structure issues: " + ", ".join(representation["parse_issues"]))
@@ -226,9 +250,45 @@ def inspect_asset(
             roundtrip.unlink()
     report["gates"]["ROUND_TRIP"] = _state(round_ok, "Normalized PNG round-trip alpha preservation")
 
+    animation_uninspectable = False
+    if report["frames"] > 1:
+        anim = validate_animation_alpha(data, profile.transparency, max_pixels=limit, budget=budget)
+        report["animation_alpha"] = anim.as_dict()
+        report["gates"][ANIMATION_ALPHA_GATE] = _state(
+            anim.status == "PASS",
+            anim.reason,
+            {
+                "animation_alpha_code": anim.code,
+                "failure_codes": anim.failure_codes,
+                "frame_count": anim.frame_count,
+                "frames_validated": anim.frames_validated,
+                "first_failing_frame": anim.first_failing_frame,
+                **anim.budget,
+            },
+        )
+        animation_uninspectable = anim.code in UNINSPECTABLE_CODES
+        if animation_uninspectable:
+            note = (
+                f"Animated {im.format} with {anim.frame_count} frames: only {anim.frames_validated} frame(s) validated "
+                f"({anim.code}); the animation fails closed."
+            )
+            report["warnings"].append(note)
+        elif anim.status == "PASS":
+            note = f"Animated {im.format} with {anim.frame_count} frames: all {anim.frames_validated} frames' alpha validated."
+        else:
+            note = (
+                f"Animated {im.format} with {anim.frame_count} frames: all {anim.frames_validated} frames validated; "
+                f"first failing frame {anim.first_failing_frame} ({anim.code})."
+            )
+        _set_animation_status(representation, anim.frames_validated, note)
+    else:
+        report["gates"][ANIMATION_ALPHA_GATE] = _not_applicable("Single-frame image", {"frame_count": 1})
+
     edit_unverified = False
     if edit_requested:
-        diff = compare_alpha_files(edit_source, im, alpha_thresholds, max_pixels=limit)
+        diff = compare_alpha_files(
+            edit_source, im, alpha_thresholds, max_pixels=limit, output_data=data, animation_budget=budget
+        )
         gate_metrics = {"alpha_diff_code": diff.code, "failure_codes": diff.failure_codes, **diff.metrics}
         report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(
             None if diff.status == "UNVERIFIED" else diff.status == "PASS", diff.reason, gate_metrics
@@ -249,7 +309,7 @@ def inspect_asset(
     elif edit_unverified and target_ok and not hard_fail:
         # Every inspected gate passed, but the requested edit contract could not be measured.
         report["capability_state"] = EDIT_PRESERVE_ALPHA_UNVERIFIED
-    elif report["gates"]["FILE_IDENTITY"]["status"] == "FAIL":
+    elif report["gates"]["FILE_IDENTITY"]["status"] == "FAIL" or animation_uninspectable:
         report["capability_state"] = "FAILED_QA_REGENERATE"
     else:
         report["capability_state"] = "FAILED_QA_REPAIRABLE"
@@ -267,6 +327,7 @@ UNVERIFIED_WHEN_BYTES_UNAVAILABLE = (
     "SEMANTIC_TRANSPARENCY",
     "ROUND_TRIP",
     "TARGET_CONTRACT",
+    ANIMATION_ALPHA_GATE,
 )
 
 
