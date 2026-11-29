@@ -181,6 +181,41 @@ _XMP_PROPERTY_USE = re.compile(
 _XMP_GENERATION = re.compile(rb"\b(?:sd-metadata|invokeai|comfyui|stable[_ -]?diffusion|dream:prompt)\b", re.IGNORECASE)
 
 
+_XML_REF = re.compile(rb"&(?:#[xX]([0-9A-Fa-f]{1,8})|#([0-9]{1,10})|(amp|lt|gt|quot|apos));")
+_XML_PREDEFINED = {b"amp": "&", b"lt": "<", b"gt": ">", b"quot": '"', b"apos": "'"}
+
+
+def _xml_attr_value(raw: bytes) -> tuple[bytes, bool]:
+    """Resolve an XML attribute value as a parser would (character + predefined entity refs,
+    attribute-value whitespace normalisation, surrounding whitespace stripped).
+
+    Returns ``(value, resolved)``; ``resolved`` is False when the value still contains a
+    reference we cannot resolve (out-of-range code point, DTD entity, stray ``&``) so the
+    caller can fail closed.
+    """
+    resolved = True
+
+    def sub(m: re.Match[bytes]) -> bytes:
+        nonlocal resolved
+        try:
+            if m.group(1) is not None:
+                cp = int(m.group(1), 16)
+            elif m.group(2) is not None:
+                cp = int(m.group(2))
+            else:
+                return _XML_PREDEFINED[m.group(3)].encode()
+            return chr(cp).encode("utf-8")
+        except (ValueError, OverflowError):
+            resolved = False
+            return m.group(0)
+
+    value = _XML_REF.sub(sub, raw)
+    if b"&" in _XML_REF.sub(b"", raw):
+        resolved = False
+    value = re.sub(rb"[\t\r\n]", b" ", value).strip()
+    return value, resolved
+
+
 def _xmp_scan_categories(blob: bytes) -> set[str]:
     """Classify XMP properties by resolved namespace URI + local name.
 
@@ -189,14 +224,20 @@ def _xmp_scan_categories(blob: bytes) -> set[str]:
     any default-namespace declaration.
     """
     bindings: dict[bytes, set[bytes]] = {}
+    unresolved: set[bytes] = set()
     for m in _XMLNS_DECL.finditer(blob):
         prefix = m.group(1) or b""
-        uri = m.group(2) if m.group(2) is not None else (m.group(3) or b"")
-        bindings.setdefault(prefix, set()).add(uri.strip())
+        raw = m.group(2) if m.group(2) is not None else (m.group(3) or b"")
+        uri, resolved = _xml_attr_value(raw)
+        bindings.setdefault(prefix, set()).add(uri)
+        if not resolved:
+            unresolved.add(prefix)
     for uri, prefixes in _CONVENTIONAL_PREFIX.items():
         for prefix in prefixes:
-            if prefix not in bindings:
-                bindings[prefix] = {uri}
+            # Unbound prefix, or bound through a value we could not resolve safely
+            # (e.g. a DTD-defined entity): also consider the conventional URI (fail closed).
+            if prefix not in bindings or prefix in unresolved:
+                bindings.setdefault(prefix, set()).add(uri)
     found: set[str] = set()
     for m in _XMP_PROPERTY_USE.finditer(blob):
         prefix = m.group(1) or b""

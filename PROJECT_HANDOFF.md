@@ -3,8 +3,10 @@
 **Prepared:** 27 August 2026  
 **Updated:** 30 November 2026 (Australia/Perth)  
 **Project:** `cowlsly-skill_transparency_SKL-0004-v2.0`  
-**Status:** Active development, pre-release alpha (`2.0.0a11`)  
+**Status:** Active development, pre-release alpha (`2.0.0a12`)  
 **Primary goal:** Turn transparency handling into a target-aware, verifiable, repair-before-regeneration assurance system for Marla-AI and downstream repo workflows.
+
+**30 November 2026, ~2:45 AM AWST (finisher run).** Stacked branch `finisher/review-fixes-2` on `finisher/review-fixes-1` fixes the two automated review findings on #11, both verified and covered by `tests/test_review_fixes_2.py` (15 tests, 487 total). False acceptance: an XMP namespace declaration written with XML character references (`xmlns:exif="http://ns.adobe.com/exif/1.0&#x2f;"`) was matched literally, so GPS passed the default policy; `xmlns` values are now resolved like an XML parser would (numeric and predefined entity references, attribute whitespace), and a declaration that cannot be resolved (DTD entity, invalid code point, stray `&`) keeps the conventional-prefix fallback. Correctness: a raised `--max-input-bytes` was not forwarded to the guarded decode of the asset or of the edit source, so files above 256 MiB were refused even with the override. Package `2.0.0a12`. Merge order: #3 → … → #11 → #12.
 
 **30 November 2026, ~2:00 AM AWST (finisher run).** Stacked branch `finisher/review-fixes-1` on `finisher/p1-release-reproducibility` works through the 15 automated review findings on #3–#10 (chatgpt-codex-connector). Each was checked against the code and reproduced; all 15 were valid and are fixed with regression tests in `tests/test_review_fixes.py` (46 tests, 472 total). False-acceptance fixes: sensitive PNG text keywords past the 64-keyword report cap are now classified; XMP is classified by namespace URI, not prefix; an unrecognised or incomplete `--metadata-source` leaves `preserve` `UNVERIFIED` (`METADATA_SOURCE_UNUSABLE`); multi-pixel equal-alpha chroma-spill rings are compared against the subject, not against themselves; an APNG with a separate default image and one animation frame is reported as animated. Correctness and robustness fixes: same-colour antialiased rings are no longer called halos; `repair` never embeds a CMYK or grey ICC profile in RGB output; unreadable sources give `UNVERIFIED`, not a crash; a `--max-input-bytes` budget (default 256 MiB) applies before buffering; colour types the schema does not allow are normalised to null; the attestation schema accepts reports made without bytes; chunk de-duplication is linear and CRCs are computed without copies; disk dilation expands only boundary pixels (a 2048² soft edge went from 261 s to 2 s); the reproducible build clears stale artefacts out of `dist/`. Package `2.0.0a11`. Merge order: #3 → … → #10 → #11. With no known open false-acceptance finding, `2.0.0b1` can be considered once Shane has reviewed the stack.
 
@@ -180,6 +182,7 @@ Do not promote to production-ready v2 until these are solid.
 - [x] dependency pinning / lockfile (`requirements.lock`, `requirements-dev.lock`)
 - [x] release cleanup and reproducibility (`scripts/reproducible_build.py`, `requirements-release.lock`, `MANIFEST.in`, `RELEASING.md`, `tests/test_release.py`, CI on push/PR with a build job; `2.0.0a10`)
 - [x] automated review findings on #3–#10 verified and fixed (`tests/test_review_fixes.py`, `2.0.0a11`)
+- [x] automated review findings on #11 verified and fixed (`tests/test_review_fixes_2.py`, `2.0.0a12`)
 
 ---
 
