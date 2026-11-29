@@ -13,6 +13,7 @@ from . import __version__
 from .alpha_diff import AlphaDiffThresholds, compare_alpha_files
 from .checkerboard import detect_baked_checkerboard
 from .edge_quality import evaluate_edge_quality
+from .png_source import describe_source_representation
 from .profiles import TransparencyPolicy, get_profile
 from .safe_image import DECOMPRESSION_BOMB, DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
 
@@ -87,6 +88,10 @@ def inspect_asset(
             reason = f"Image verification failed: {exc.detail}"
         report["gates"]["FILE_IDENTITY"] = _state(False, reason, exc.metrics())
         report["load_failure_code"] = exc.code
+        # PNG chunk structure is still reported for undecodable PNGs (bounded, never raises).
+        representation = describe_source_representation(data)
+        if representation is not None:
+            report["source_representation"] = representation
         if edit_requested:
             report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(None, "Edited output failed guarded decode; alpha preservation not measured")
         report["capability_state"] = "FAILED_QA_REGENERATE"
@@ -109,6 +114,13 @@ def inspect_asset(
             "srgb": im.info.get("srgb"),
         },
     })
+    representation = describe_source_representation(data, im)
+    report["source_representation"] = representation
+    if representation["animation"]["note"]:
+        report["warnings"].append(representation["animation"]["note"])
+    if representation["parse_issues"]:
+        # Decodable but structurally irregular (e.g. missing IEND, bad ancillary CRC).
+        report["warnings"].append("PNG structure issues: " + ", ".join(representation["parse_issues"]))
     report["gates"]["FILE_IDENTITY"] = _state(
         True,
         f"Decoded as {im.format}",
@@ -148,6 +160,7 @@ def inspect_asset(
         report["gates"]["TRANSPARENCY_CAPABILITY"] = _state(
             source_has_transparency,
             "Source exposes alpha/transparency representation" if source_has_transparency else "No source alpha/transparency representation detected",
+            {"transparency_mechanism": representation["transparency_mechanism"]},
         )
 
     meaningful = alpha.min() < 255 and (transparent_ratio + partial_ratio) >= 0.001

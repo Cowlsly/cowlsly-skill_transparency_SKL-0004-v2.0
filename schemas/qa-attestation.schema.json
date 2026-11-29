@@ -30,6 +30,66 @@
     "warnings": {"type": "array", "items": {"type": "string"}},
     "repair_history": {"type": "array"},
     "load_failure_code": {"type": "string"},
+    "source_representation": {
+      "type": "object",
+      "description": "How the source stores colour and transparency. PNG is parsed from chunks (parser=png_chunks, also for PNGs that failed to decode); other formats use Pillow info (parser=pillow_info). Multi-frame/APNG sources validate only the first frame's alpha.",
+      "required": ["container", "parser", "complete", "bit_depth", "color_type", "color_type_name", "channels", "interlace", "has_alpha_channel", "palette_entries", "trns", "transparency_mechanism", "color_profile", "animation", "chunks", "parse_issues", "notes"],
+      "properties": {
+        "container": {"type": ["string", "null"]},
+        "parser": {"enum": ["png_chunks", "pillow_info"]},
+        "complete": {"type": "boolean"},
+        "bit_depth": {"type": ["integer", "null"]},
+        "color_type": {"enum": [0, 2, 3, 4, 6, null]},
+        "color_type_name": {"type": ["string", "null"]},
+        "channels": {"type": ["integer", "null"]},
+        "interlace": {"enum": ["none", "adam7", "progressive", "invalid", null]},
+        "has_alpha_channel": {"type": "boolean"},
+        "palette_entries": {"type": ["integer", "null"]},
+        "trns": {
+          "type": ["object", "null"],
+          "required": ["kind", "entries", "transparent_entries", "partial_entries", "colour"],
+          "properties": {
+            "kind": {"enum": ["palette_alpha", "single_colour", "palette_index"]},
+            "entries": {"type": "integer", "minimum": 0},
+            "transparent_entries": {"type": ["integer", "null"]},
+            "partial_entries": {"type": "integer", "minimum": 0},
+            "colour": {"type": ["array", "null"], "items": {"type": "integer"}}
+          }
+        },
+        "transparency_mechanism": {"enum": ["alpha_channel", "trns_palette", "trns_single_colour", "palette_transparency", "colour_key", "none"]},
+        "color_profile": {
+          "type": "object",
+          "required": ["icc_profile_present", "icc_profile_name", "icc_compressed_bytes", "icc_profile_bytes", "icc_color_space", "icc_version", "srgb_rendering_intent", "gamma", "chromaticities"],
+          "properties": {
+            "icc_profile_present": {"type": "boolean"},
+            "icc_profile_name": {"type": ["string", "null"]},
+            "icc_compressed_bytes": {"type": ["integer", "null"]},
+            "icc_profile_bytes": {"type": ["integer", "null"]},
+            "icc_color_space": {"type": ["string", "null"]},
+            "icc_version": {"type": ["string", "null"]},
+            "srgb_rendering_intent": {"enum": ["perceptual", "relative_colorimetric", "saturation", "absolute_colorimetric", null]},
+            "gamma": {"type": ["number", "null"]},
+            "chromaticities": {"type": ["object", "null"]}
+          }
+        },
+        "animation": {
+          "type": "object",
+          "required": ["is_animated", "frame_count", "num_plays", "fctl_chunks", "default_image_is_first_frame", "validated_frames", "note"],
+          "properties": {
+            "is_animated": {"type": "boolean"},
+            "frame_count": {"type": "integer", "minimum": 1},
+            "num_plays": {"type": ["integer", "null"]},
+            "fctl_chunks": {"type": "integer", "minimum": 0},
+            "default_image_is_first_frame": {"type": ["boolean", "null"]},
+            "validated_frames": {"const": 1},
+            "note": {"type": ["string", "null"]}
+          }
+        },
+        "chunks": {"type": ["object", "null"]},
+        "parse_issues": {"type": "array", "items": {"type": "string"}},
+        "notes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "edit_alpha_diff": {
       "type": "object",
       "required": ["status", "code", "failure_codes", "reason", "metrics"],
