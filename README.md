@@ -19,15 +19,15 @@ Transparency is a **verifiable output contract**, not merely the phrase “trans
 
 The most important quality metric is **false acceptance rate**: a broken asset should almost never be declared complete.
 
-## Current v2 status (`2.0.0a10`)
+## Current v2 status (`2.0.0a11`)
 
 - Target-aware profile system.
 - File-level PNG/alpha validation.
-- Guarded image decoding: corrupt, truncated, non-image and decompression-bomb inputs fail closed with a stable `load_failure_code` (configurable `--max-pixels`).
+- Guarded image decoding: corrupt, truncated, non-image and decompression-bomb inputs fail closed with a stable `load_failure_code` (configurable `--max-pixels`). Files above `--max-input-bytes` (default 256 MiB, applied to the asset and any source) are refused before they are read into memory (`INPUT_TOO_LARGE`).
 - `EDIT_PRESERVE_ALPHA` before/after alpha-diff gate (`--source`/`--reference`): dimension mismatch, lost alpha, and per-pixel delta / changed-fraction / opaque-mask IoU beyond configurable thresholds fail with stable codes; a request without a usable source reports `EDIT_PRESERVE_ALPHA_UNVERIFIED`, never a pass.
 - PNG source-representation reporting (`source_representation` in reports and attestations): bit depth, colour type, interlace, transparency mechanism (`alpha_channel` / `trns_palette` / `trns_single_colour` / `none`), `iCCP`/`sRGB`/`gAMA`/`cHRM` metadata and APNG frame count. A bounded chunk reader handles truncated or malformed PNGs without crashing; other formats fall back to Pillow info. APNG and multi-frame sources are flagged.
 - Animation-aware alpha validation (`ANIMATION_ALPHA` gate, `animation_alpha` report): every composited frame of an APNG, animated GIF or animated WebP is checked for lost alpha, forbidden transparency and baked checkerboards, with a per-frame summary and the first failing frame. Decoding is bounded by `--max-frames` (default 1000) and `--max-total-frame-pixels` (frames x width x height, default 4 x `--max-pixels`); over-budget or undecodable animations fail closed. `EDIT_PRESERVE_ALPHA` diffs animations frame by frame, and a frame-count mismatch fails.
-- EXIF/XMP metadata policy (`METADATA_POLICY` gate, `metadata` report): a bounded container walk (PNG chunks, WebP RIFF chunks, JPEG markers; Pillow info for others) inventories EXIF (tags, GPS, orientation), XMP, IPTC, text/comment chunks and the ICC profile of the output and of an optional source, without copying metadata values into the report. `--metadata-policy report` (default) / `strip` (no EXIF/XMP/IPTC/text allowed; ICC is kept) / `preserve` (every metadata kind and the exact ICC profile from the source must survive; needs `--metadata-source` or `--source`, otherwise `METADATA_POLICY_UNVERIFIED`). GPS, location and device-serial metadata fail under every policy unless `--allow-sensitive-metadata`. Dropping a rotating EXIF orientation from un-rotated pixels fails `ORIENTATION_LOST`. `repair` keeps the ICC profile and writes no other metadata.
+- EXIF/XMP metadata policy (`METADATA_POLICY` gate, `metadata` report): a bounded container walk (PNG chunks, WebP RIFF chunks, JPEG markers; Pillow info for others) inventories EXIF (tags, GPS, orientation), XMP, IPTC, text/comment chunks and the ICC profile of the output and of an optional source, without copying metadata values into the report. `--metadata-policy report` (default) / `strip` (no EXIF/XMP/IPTC/text allowed; ICC is kept) / `preserve` (every metadata kind and the exact ICC profile from the source must survive; needs `--metadata-source` or `--source`, otherwise `METADATA_POLICY_UNVERIFIED`). GPS, location and device-serial metadata fail under every policy unless `--allow-sensitive-metadata`. Dropping a rotating EXIF orientation from un-rotated pixels fails `ORIENTATION_LOST`. XMP properties are classified by namespace URI, not by prefix. `repair` keeps an RGB ICC profile, converts GRAY/CMYK-profiled sources to sRGB (embedding the sRGB profile) and writes no other metadata.
 - Mode-aware edge QA (halo and chroma-spill fail; shadows, glow, hair/fur, and translucency pass).
 - Honest capability-state reporting, including when final bytes are not accessible (`transparency unavailable`).
 - Boundary-connected flat-background repair helper.
@@ -48,6 +48,8 @@ python -m pip install -e . --no-deps
 transparency validate path/to/asset.png --profile repo-generic --json qa.json
 # Tighten the decompression-bomb guard (default 50,000,000 declared pixels):
 transparency validate path/to/asset.png --max-pixels 16777216
+# Cap the file size read into memory (default 256 MiB):
+transparency validate path/to/asset.png --max-input-bytes 67108864
 # EDIT_PRESERVE_ALPHA: diff the edited output's alpha against the pre-edit source
 transparency validate edited.png --source original.png --json qa.json
 # Loosen/tighten tolerances (defaults: max delta 8, change tolerance 2, changed fraction 0.001, IoU 0.995)

@@ -41,6 +41,7 @@ from typing import Any
 from PIL import Image
 
 from .png_source import PNG_SIGNATURE, scan_png_chunks
+from .safe_image import ImageLoadError, read_input_bounded
 
 REPORT = "report"
 STRIP = "strip"
@@ -77,9 +78,12 @@ SENSITIVE_METADATA_PRESENT = "SENSITIVE_METADATA_PRESENT"
 ORIENTATION_LOST = "ORIENTATION_LOST"
 METADATA_SOURCE_NOT_PROVIDED = "METADATA_SOURCE_NOT_PROVIDED"
 METADATA_SOURCE_NOT_ACCESSIBLE = "METADATA_SOURCE_NOT_ACCESSIBLE"
+# The source exists but is not a recognised image container, or its inventory is
+# incomplete (truncated/malformed), so it cannot prove what needed preserving.
+METADATA_SOURCE_UNUSABLE = "METADATA_SOURCE_UNUSABLE"
 GATE_CODES = (
     METADATA_OK, ORIENTATION_LOST, SENSITIVE_METADATA_PRESENT, METADATA_NOT_STRIPPED, METADATA_LOST,
-    METADATA_SOURCE_NOT_PROVIDED, METADATA_SOURCE_NOT_ACCESSIBLE,
+    METADATA_SOURCE_NOT_PROVIDED, METADATA_SOURCE_NOT_ACCESSIBLE, METADATA_SOURCE_UNUSABLE,
 )
 
 # Detail failure codes.
@@ -130,15 +134,81 @@ _EXIF_TAG_NAMES = {
     0xA435: "LensSerialNumber",
 }
 
-_XMP_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
-    (GPS, re.compile(rb"\bexif(?:EX)?:GPS(?:Latitude|Longitude|Altitude|Position|DestLatitude|DestLongitude)\b")),
-    (LOCATION, re.compile(rb"\b(?:photoshop:(?:City|State|Country)|Iptc4xmpCore:(?:Location|CountryCode)|Iptc4xmpExt:LocationShown|Iptc4xmpExt:LocationCreated)\b")),
-    (DEVICE_SERIAL, re.compile(rb"\b(?:aux:SerialNumber|aux:LensSerialNumber|exifEX:BodySerialNumber|exifEX:LensSerialNumber|aux:ImageNumber|exif:ImageUniqueID)\b")),
-    (OWNER_IDENTITY, re.compile(rb"\b(?:dc:creator|exifEX:CameraOwnerName|aux:OwnerName|photoshop:AuthorsPosition|Iptc4xmpCore:CreatorContactInfo|xmpRights:Owner)\b")),
-    (TIMESTAMPS, re.compile(rb"\b(?:exif:DateTimeOriginal|exif:DateTimeDigitized|xmp:CreateDate|photoshop:DateCreated)\b")),
-    (EDIT_HISTORY, re.compile(rb"\b(?:xmpMM:History|photoshop:DocumentAncestors|xmpMM:DerivedFrom|xmpMM:Ingredients)\b")),
-    (GENERATION_PARAMETERS, re.compile(rb"\b(?:sd-metadata|invokeai|comfyui|stable[_ -]?diffusion|dream:prompt)\b", re.IGNORECASE)),
+# Sensitive XMP properties keyed by namespace URI (not serialisation prefix): any prefix,
+# or the default namespace, bound to one of these URIs is classified the same way.
+_NS_EXIF = b"http://ns.adobe.com/exif/1.0/"
+_NS_EXIFEX = b"http://cipa.jp/exif/1.0/"
+_NS_AUX = b"http://ns.adobe.com/exif/1.0/aux/"
+_NS_PHOTOSHOP = b"http://ns.adobe.com/photoshop/1.0/"
+_NS_IPTC_CORE = b"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+_NS_IPTC_EXT = b"http://iptc.org/std/Iptc4xmpExt/2008-02-29/"
+_NS_DC = b"http://purl.org/dc/elements/1.1/"
+_NS_XMP = b"http://ns.adobe.com/xap/1.0/"
+_NS_XMP_RIGHTS = b"http://ns.adobe.com/xap/1.0/rights/"
+_NS_XMP_MM = b"http://ns.adobe.com/xap/1.0/mm/"
+_GPS_PROPS = ("GPSLatitude", "GPSLongitude", "GPSAltitude", "GPSPosition", "GPSDestLatitude", "GPSDestLongitude")
+_XMP_PROPERTIES: dict[tuple[bytes, str], str] = {
+    **{(_NS_EXIF, n): GPS for n in _GPS_PROPS},
+    **{(_NS_EXIFEX, n): GPS for n in _GPS_PROPS},
+    (_NS_PHOTOSHOP, "City"): LOCATION, (_NS_PHOTOSHOP, "State"): LOCATION, (_NS_PHOTOSHOP, "Country"): LOCATION,
+    (_NS_IPTC_CORE, "Location"): LOCATION, (_NS_IPTC_CORE, "CountryCode"): LOCATION,
+    (_NS_IPTC_EXT, "LocationShown"): LOCATION, (_NS_IPTC_EXT, "LocationCreated"): LOCATION,
+    (_NS_AUX, "SerialNumber"): DEVICE_SERIAL, (_NS_AUX, "LensSerialNumber"): DEVICE_SERIAL,
+    (_NS_EXIFEX, "BodySerialNumber"): DEVICE_SERIAL, (_NS_EXIFEX, "LensSerialNumber"): DEVICE_SERIAL,
+    (_NS_AUX, "ImageNumber"): DEVICE_SERIAL, (_NS_EXIF, "ImageUniqueID"): DEVICE_SERIAL,
+    (_NS_EXIFEX, "ImageUniqueID"): DEVICE_SERIAL,
+    (_NS_DC, "creator"): OWNER_IDENTITY, (_NS_EXIFEX, "CameraOwnerName"): OWNER_IDENTITY,
+    (_NS_AUX, "OwnerName"): OWNER_IDENTITY, (_NS_PHOTOSHOP, "AuthorsPosition"): OWNER_IDENTITY,
+    (_NS_IPTC_CORE, "CreatorContactInfo"): OWNER_IDENTITY, (_NS_XMP_RIGHTS, "Owner"): OWNER_IDENTITY,
+    (_NS_EXIF, "DateTimeOriginal"): TIMESTAMPS, (_NS_EXIF, "DateTimeDigitized"): TIMESTAMPS,
+    (_NS_XMP, "CreateDate"): TIMESTAMPS, (_NS_PHOTOSHOP, "DateCreated"): TIMESTAMPS,
+    (_NS_XMP_MM, "History"): EDIT_HISTORY, (_NS_PHOTOSHOP, "DocumentAncestors"): EDIT_HISTORY,
+    (_NS_XMP_MM, "DerivedFrom"): EDIT_HISTORY, (_NS_XMP_MM, "Ingredients"): EDIT_HISTORY,
+}
+# Conventional prefixes, used as a fail-closed fallback when a packet uses a property
+# without (or with a truncated) namespace declaration.
+_CONVENTIONAL_PREFIX = {
+    _NS_EXIF: (b"exif",), _NS_EXIFEX: (b"exifEX",), _NS_AUX: (b"aux",), _NS_PHOTOSHOP: (b"photoshop",),
+    _NS_IPTC_CORE: (b"Iptc4xmpCore",), _NS_IPTC_EXT: (b"Iptc4xmpExt",), _NS_DC: (b"dc",), _NS_XMP: (b"xmp", b"xap"),
+    _NS_XMP_RIGHTS: (b"xmpRights",), _NS_XMP_MM: (b"xmpMM",),
+}
+_XMP_LOCAL_NAMES = sorted({name for _ns, name in _XMP_PROPERTIES}, key=len, reverse=True)
+_XMLNS_DECL = re.compile(rb"""\bxmlns(?::([A-Za-z_][\w.\-]*))?\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+# A property use: element (<p:Name / <Name), attribute (p:Name=) or rdf:resource-style token.
+_XMP_PROPERTY_USE = re.compile(
+    rb"(?:([A-Za-z_][\w.\-]*):|(?<=<))(" + b"|".join(n.encode() for n in _XMP_LOCAL_NAMES) + rb")(?![\w.\-])"
 )
+_XMP_GENERATION = re.compile(rb"\b(?:sd-metadata|invokeai|comfyui|stable[_ -]?diffusion|dream:prompt)\b", re.IGNORECASE)
+
+
+def _xmp_scan_categories(blob: bytes) -> set[str]:
+    """Classify XMP properties by resolved namespace URI + local name.
+
+    A prefix may be bound to different URIs in different scopes; every binding seen in the
+    packet is considered (over-matching fails closed). Unprefixed elements resolve through
+    any default-namespace declaration.
+    """
+    bindings: dict[bytes, set[bytes]] = {}
+    for m in _XMLNS_DECL.finditer(blob):
+        prefix = m.group(1) or b""
+        uri = m.group(2) if m.group(2) is not None else (m.group(3) or b"")
+        bindings.setdefault(prefix, set()).add(uri.strip())
+    for uri, prefixes in _CONVENTIONAL_PREFIX.items():
+        for prefix in prefixes:
+            if prefix not in bindings:
+                bindings[prefix] = {uri}
+    found: set[str] = set()
+    for m in _XMP_PROPERTY_USE.finditer(blob):
+        prefix = m.group(1) or b""
+        name = m.group(2).decode("ascii")
+        for uri in bindings.get(prefix, ()):
+            cat = _XMP_PROPERTIES.get((uri, name))
+            if cat:
+                found.add(cat)
+    if _XMP_GENERATION.search(blob):
+        found.add(GENERATION_PARAMETERS)
+    return found
+
 
 _TEXT_KEYWORD_CATEGORY = {
     "parameters": GENERATION_PARAMETERS, "prompt": GENERATION_PARAMETERS, "workflow": GENERATION_PARAMETERS,
@@ -170,6 +240,9 @@ class _Inventory:
     iptc_bytes: int = 0
     iptc_count: int = 0
     text_keywords: list[str] = field(default_factory=list)
+    # Sensitive categories of *every* text keyword seen, independent of the
+    # MAX_TEXT_KEYWORDS report bound (a keyword past the cap must still fail the gate).
+    text_categories: set[str] = field(default_factory=set)
     text_bytes: int = 0
     text_count: int = 0
     icc: bytes | None = None
@@ -247,12 +320,17 @@ def _keyword(raw: bytes) -> str:
     return "".join(ch if ch.isprintable() else "?" for ch in text)
 
 
+_PNG_METADATA_CHUNKS = frozenset({"eXIf", "iCCP", "tEXt", "zTXt", "iTXt"})
+
+
 def _png(data: bytes, inv: _Inventory) -> None:
     scan = scan_png_chunks(data)
     if not scan.complete:
         inv.complete = False
         inv.issue(PNG_SCAN_INCOMPLETE)
     for chunk in scan.chunks:
+        if chunk.type not in _PNG_METADATA_CHUNKS:
+            continue  # never copy pixel/unknown payloads (IDAT can be ~2 GiB)
         payload = data[chunk.offset + 8: chunk.offset + 8 + chunk.length]
         if chunk.type == "eXIf":
             inv.exif_blobs.append(payload)
@@ -326,6 +404,9 @@ def _inflate(blob: bytes, inv: _Inventory) -> bytes | None:
 def _add_text(inv: _Inventory, keyword: str, size: int) -> None:
     inv.text_count += 1
     inv.text_bytes += size
+    cat = _keyword_category(keyword)
+    if cat:
+        inv.text_categories.add(cat)
     if len(inv.text_keywords) < MAX_TEXT_KEYWORDS:
         inv.text_keywords.append(keyword)
     else:
@@ -461,7 +542,7 @@ def _xmp_categories(blob: bytes, issues: list[str]) -> set[str]:
         if XMP_TRUNCATED_SCAN not in issues:
             issues.append(XMP_TRUNCATED_SCAN)
         blob = blob[:MAX_XMP_SCAN_BYTES]
-    return {cat for cat, pattern in _XMP_PATTERNS if pattern.search(blob)}
+    return _xmp_scan_categories(blob)
 
 
 def _keyword_category(keyword: str) -> str | None:
@@ -516,10 +597,7 @@ def describe_metadata(data: bytes, image: Image.Image | None = None) -> dict[str
         categories.add(GPS)
     for blob in inv.xmp_blobs:
         categories |= _xmp_categories(blob, inv.issues)
-    for keyword in inv.text_keywords:
-        cat = _keyword_category(keyword)
-        if cat:
-            categories.add(cat)
+    categories |= inv.text_categories
     if inv.iptc_count:
         # IPTC IIM payloads routinely hold byline/city/country; treated as owner identity.
         categories.add(OWNER_IDENTITY)
@@ -605,6 +683,7 @@ def evaluate_metadata_policy(
     output_size: tuple[int, int] | None = None,
     source: str | Path | bytes | None = None,
     allow_sensitive: bool = False,
+    max_input_bytes: int | None = None,
 ) -> MetadataPolicyResult:
     """Apply ``policy`` to the output bytes, comparing against ``source`` when given."""
     policy = _validate_policy(policy)
@@ -621,7 +700,12 @@ def evaluate_metadata_policy(
         else:
             path = Path(source)
             source_path = str(path)
-            src_data = path.read_bytes() if path.exists() and path.is_file() else None
+            try:
+                src_data = read_input_bounded(path, max_input_bytes) if path.exists() and path.is_file() else None
+            except ImageLoadError:  # INPUT_TOO_LARGE: refused before buffering
+                src_data = None
+            except OSError:  # permissions, removed between check and read, I/O errors
+                src_data = None
         if src_data is None:
             source_problem = METADATA_SOURCE_NOT_ACCESSIBLE
         else:
@@ -634,6 +718,8 @@ def evaluate_metadata_policy(
             except Exception:  # noqa: BLE001 - metadata is container-level; undecodable sources still inventory
                 src_image = None
             src_inv = describe_metadata(src_data, src_image)
+            if src_inv["parser"] == "none" or not src_inv["complete"]:
+                source_problem = METADATA_SOURCE_UNUSABLE
 
     failures: list[str] = []
     warnings: list[str] = []
@@ -646,6 +732,9 @@ def evaluate_metadata_policy(
         if src_inv is None:
             unverified = source_problem or METADATA_SOURCE_NOT_PROVIDED
         else:
+            if source_problem:
+                # Unrecognised/incomplete inventory is not evidence that nothing needed preserving.
+                unverified = source_problem
             failures += [KIND_LOST[k] for k in kinds_present(src_inv) if not out_inv[k]["present"]]
             if src_inv["icc"]["present"]:
                 if not out_inv["icc"]["present"]:
@@ -696,7 +785,11 @@ def evaluate_metadata_policy(
         status, code = "UNVERIFIED", unverified
         reason = (
             "Metadata policy 'preserve' needs the pre-edit source; "
-            + ("none was supplied" if unverified == METADATA_SOURCE_NOT_PROVIDED else "the source is not accessible")
+            + {
+                METADATA_SOURCE_NOT_PROVIDED: "none was supplied",
+                METADATA_SOURCE_NOT_ACCESSIBLE: "the source is not accessible",
+                METADATA_SOURCE_UNUSABLE: "the source is not a recognised image or its metadata could not be fully inventoried",
+            }[unverified]
             + ", so preservation is unverified"
         )
     else:

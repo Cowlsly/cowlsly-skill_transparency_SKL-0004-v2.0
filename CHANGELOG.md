@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.0.0-alpha.11
+
+Fixes for the automated review (chatgpt-codex-connector) findings on PRs #3–#10. Each finding was reproduced against the code before it was fixed and has a regression test in `tests/test_review_fixes.py` (46 tests).
+
+### Fixed (false acceptance)
+- Metadata (#9): sensitive PNG text keywords past the 64-keyword report cap (`GPSLatitude`, `Location`, `SerialNumber`, ...) are now classified, so they fail the gate. The report itself stays bounded.
+- Metadata (#9): XMP properties are classified by resolved namespace URI and local name, not by serialisation prefix. Any prefix and the default namespace are handled, e.g. `xmlns:e="http://ns.adobe.com/exif/1.0/"` with `e:GPSLatitude`. Conventional prefixes without a declaration still fail closed.
+- Metadata (#9): `preserve` with a `--metadata-source` that is not a recognised image, or whose inventory is incomplete (truncated or malformed), is now `UNVERIFIED` with the new code `METADATA_SOURCE_UNUSABLE` instead of `PASS`.
+- Edge QA (#3): inward colour sampling skips fringe pixels whose alpha equals or is below the pixel's own. It prefers the first core pixel within 12 steps, otherwise the highest-alpha pixel above its own, and falls back to the global core colour. A multi-pixel equal-alpha green ring around a blue subject now fails `chroma_spill` (it previously passed as `glow`).
+- PNG source (#7): an APNG with a separate default image and `acTL.num_frames == 1` is reported as `is_animated: true`, with a note saying the default image is not part of the animation.
+
+### Fixed (false rejection / correctness)
+- Edge QA (#3): composite-on-black brightness alone no longer forces a halo. The ring must also be brighter than its inward subject sample (`ring_inward_luma_gap` >= 20, new metric). A white or grey subject with ordinary antialiasing now passes; white matte rings on coloured or dark subjects still fail.
+- Repair (#9): the source ICC profile is carried over only when it is an RGB profile on an RGB-family image. GRAY and CMYK profiles are colour-managed into sRGB, with the sRGB profile embedded (fixed header date, so output is reproducible). Incompatible or unusable profiles are dropped rather than mislabelling the RGB output. New `icc_action` field: `preserved` / `converted_to_srgb` / `dropped_incompatible` / `none`. `icc_profile_preserved` is true only for `preserved`.
+- Schema (#3): `qa-attestation.schema.json` accepts reports made without bytes (`VISUAL_ONLY_NOT_FILE_VERIFIED`, `NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE`). In those reports `sha256`/`file_size_bytes` are absent, `source_path` may be null and `target_compliant` must be false. Every other report still requires the byte fields and a string `source_path`.
+- Schema (#7): an unsupported IHDR colour type (e.g. 5) is reported as `color_type: null` alongside `IHDR_INVALID`, so failure attestations validate.
+
+### Fixed (robustness / resource bounds)
+- Input budget (#5): new `max_input_bytes` (`--max-input-bytes`, default 256 MiB) on `inspect_asset`, `load_image_guarded`, `compare_alpha_files`, `evaluate_metadata_policy` and `repair`. Oversized files are refused before buffering (new load failure code `INPUT_TOO_LARGE`, `FAILED_QA_REGENERATE`) and hashed in constant memory for the report. Oversized edit and metadata sources are `UNVERIFIED`.
+- Source read errors (#6, also #9): `PermissionError`, a file removed between the check and the read, and other `OSError`s on the edit source give `EDIT_PRESERVE_ALPHA` `UNVERIFIED` (`SOURCE_NOT_ACCESSIBLE`), and on the metadata source `METADATA_SOURCE_NOT_ACCESSIBLE`, instead of crashing `validate`/`attest`. An unreadable asset reports `NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE`.
+- PNG chunks (#7): chunk-type de-duplication is linear (`dict.fromkeys`). CRCs are computed incrementally over a `memoryview`, without copying payloads. The metadata walk slices only metadata chunks (never `IDAT`).
+- Edge QA (#3): disk dilation and erosion expand only boundary pixels. The result is exact (checked against brute force) at O(perimeter x disk) cost; a 2048x2048 subject with a 20 px soft surround went from about 261 s to about 2 s.
+- Release (#10): `scripts/reproducible_build.py` removes stale `*.whl`, `*.tar.gz` and `SHA256SUMS` from the output directory before copying the verified artefacts, so `dist/*` always matches `SHA256SUMS`.
+
+### Changed
+- Package version `2.0.0a11`.
+
 ## 2.0.0-alpha.10
 
 ### Added

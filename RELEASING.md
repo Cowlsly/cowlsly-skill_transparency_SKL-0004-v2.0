@@ -53,6 +53,8 @@ python -m pip install -r requirements-dev.lock -r requirements-release.lock
 python scripts/reproducible_build.py --require-clean      # writes dist/ + dist/SHA256SUMS
 ```
 
+The output directory is release-only: any existing `*.whl`, `*.tar.gz` and `SHA256SUMS` in it are deleted before the verified artefacts are copied in, so `dist/*` always matches `SHA256SUMS`.
+
 The script copies only git-tracked files into a temporary tree, sets
 `SOURCE_DATE_EPOCH` to the `HEAD` commit time (override with the env var or
 `--source-date-epoch`), builds the sdist and wheel twice with `--no-isolation`

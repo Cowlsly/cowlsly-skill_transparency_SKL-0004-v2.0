@@ -17,7 +17,15 @@ from .edge_quality import evaluate_edge_quality
 from .metadata_policy import REPORT, evaluate_metadata_policy
 from .png_source import describe_source_representation
 from .profiles import TransparencyPolicy, get_profile
-from .safe_image import DECOMPRESSION_BOMB, DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
+from .safe_image import (
+    DECOMPRESSION_BOMB,
+    DEFAULT_MAX_PIXELS,
+    INPUT_TOO_LARGE,
+    ImageLoadError,
+    hash_file_bounded,
+    load_image_guarded,
+    read_input_bounded,
+)
 
 MAX_PIXELS = DEFAULT_MAX_PIXELS
 
@@ -63,11 +71,14 @@ def inspect_asset(
     metadata_policy: str = REPORT,
     metadata_source: str | Path | None = None,
     allow_sensitive_metadata: bool = False,
+    max_input_bytes: int | None = None,
 ) -> dict[str, Any]:
     """Run deterministic QA on asset bytes.
 
     ``max_pixels`` caps declared ``width * height`` (decompression-bomb guard); it defaults
-    to :data:`MAX_PIXELS`. Unreadable, corrupt, truncated or oversized inputs fail closed
+    to :data:`MAX_PIXELS`. ``max_input_bytes`` caps the file size read into memory (asset
+    and sources; default ``DEFAULT_MAX_INPUT_BYTES``); larger files fail closed with
+    ``INPUT_TOO_LARGE`` and are hashed in constant memory. Unreadable, corrupt, truncated or oversized inputs fail closed
     with ``FILE_IDENTITY=FAIL``, a stable ``load_failure_code`` and ``FAILED_QA_REGENERATE``.
 
     ``edit_preserve_alpha`` (implied by ``edit_source``) adds the ``EDIT_PRESERVE_ALPHA``
@@ -104,19 +115,36 @@ def inspect_asset(
         "repair_history": [],
     }
 
-    if not path.exists() or not path.is_file():
-        report["gates"]["FILE_IDENTITY"] = _state(False, "File does not exist or is not a regular file")
+    def not_accessible(reason: str) -> dict[str, Any]:
+        report["gates"]["FILE_IDENTITY"] = _state(False, reason)
         if edit_requested:
             report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(None, "Edited output bytes were not inspected")
         report["capability_state"] = "NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE"
         report["target_compliant"] = False
         return report
 
-    data = path.read_bytes()
+    limit = MAX_PIXELS if max_pixels is None else max_pixels
+    try:
+        if not path.exists() or not path.is_file():
+            return not_accessible("File does not exist or is not a regular file")
+        data = read_input_bounded(path, max_input_bytes)
+    except OSError as exc:  # permissions, removed after the check, I/O errors
+        return not_accessible(f"File could not be read ({type(exc).__name__})")
+    except ImageLoadError as exc:  # INPUT_TOO_LARGE: never buffered; hashed in constant memory
+        try:
+            report["sha256"], report["file_size_bytes"] = hash_file_bounded(path)
+        except OSError as os_exc:
+            return not_accessible(f"File could not be read ({type(os_exc).__name__})")
+        report["gates"]["FILE_IDENTITY"] = _state(False, f"Input too large: {exc.detail}", {"failure_code": exc.code, "max_pixels": limit})
+        report["load_failure_code"] = exc.code
+        if edit_requested:
+            report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(None, "Edited output was not decoded; alpha preservation not measured")
+        report["capability_state"] = "FAILED_QA_REGENERATE"
+        report["target_compliant"] = False
+        return report
     report["sha256"] = hashlib.sha256(data).hexdigest()
     report["file_size_bytes"] = len(data)
 
-    limit = MAX_PIXELS if max_pixels is None else max_pixels
     budget = AnimationBudget.for_max_pixels(limit, max_frames=max_frames, max_total_frame_pixels=max_total_frame_pixels)
     try:
         loaded = load_image_guarded(data, max_pixels=limit)
@@ -304,6 +332,7 @@ def inspect_asset(
         output_image=im,
         source=metadata_source if metadata_source is not None else edit_source,
         allow_sensitive=allow_sensitive_metadata,
+        max_input_bytes=max_input_bytes,
     )
     report["metadata"] = meta.as_dict()
     report["gates"][METADATA_POLICY_GATE] = _state(
@@ -326,7 +355,8 @@ def inspect_asset(
     edit_unverified = False
     if edit_requested:
         diff = compare_alpha_files(
-            edit_source, im, alpha_thresholds, max_pixels=limit, output_data=data, animation_budget=budget
+            edit_source, im, alpha_thresholds, max_pixels=limit, output_data=data, animation_budget=budget,
+            max_input_bytes=max_input_bytes,
         )
         gate_metrics = {"alpha_diff_code": diff.code, "failure_codes": diff.failure_codes, **diff.metrics}
         report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(

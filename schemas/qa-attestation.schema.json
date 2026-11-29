@@ -7,16 +7,25 @@
     "validator_version",
     "asset_profile",
     "source_path",
-    "sha256",
-    "file_size_bytes",
     "gates",
     "capability_state",
     "target_compliant"
   ],
+  "description": "sha256 and file_size_bytes are byte-derived and are required unless the bytes were never inspected (capability_state VISUAL_ONLY_NOT_FILE_VERIFIED or NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE), in which case they are absent rather than fabricated; source_path may then be null (unknown).",
+  "if": {
+    "properties": {"capability_state": {"enum": ["VISUAL_ONLY_NOT_FILE_VERIFIED", "NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE"]}}
+  },
+  "then": {
+    "properties": {"target_compliant": {"const": false}}
+  },
+  "else": {
+    "required": ["sha256", "file_size_bytes"],
+    "properties": {"source_path": {"type": "string"}}
+  },
   "properties": {
     "validator_version": {"type": "string"},
     "asset_profile": {"type": "string"},
-    "source_path": {"type": "string"},
+    "source_path": {"type": ["string", "null"]},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "file_size_bytes": {"type": "integer", "minimum": 0},
     "format": {"type": ["string", "null"]},
@@ -189,7 +198,7 @@
       "properties": {
         "policy": {"enum": ["report", "strip", "preserve"]},
         "status": {"enum": ["PASS", "FAIL", "UNVERIFIED"]},
-        "code": {"enum": ["METADATA_OK", "ORIENTATION_LOST", "SENSITIVE_METADATA_PRESENT", "METADATA_NOT_STRIPPED", "METADATA_LOST", "METADATA_SOURCE_NOT_PROVIDED", "METADATA_SOURCE_NOT_ACCESSIBLE"]},
+        "code": {"enum": ["METADATA_OK", "ORIENTATION_LOST", "SENSITIVE_METADATA_PRESENT", "METADATA_NOT_STRIPPED", "METADATA_LOST", "METADATA_SOURCE_NOT_PROVIDED", "METADATA_SOURCE_NOT_ACCESSIBLE", "METADATA_SOURCE_UNUSABLE"]},
         "failure_codes": {"type": "array", "items": {"enum": ["EXIF_PRESENT", "XMP_PRESENT", "IPTC_PRESENT", "TEXT_PRESENT", "EXIF_LOST", "XMP_LOST", "IPTC_LOST", "TEXT_LOST", "ICC_LOST", "ICC_CHANGED", "GPS_PRESENT", "LOCATION_PRESENT", "DEVICE_SERIAL_PRESENT", "ORIENTATION_LOST"]}},
         "reason": {"type": "string"},
         "allow_sensitive": {"type": "boolean"},

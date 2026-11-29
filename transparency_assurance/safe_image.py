@@ -7,7 +7,9 @@ empty, non-image, corrupt, truncated or oversized inputs fail closed with a stab
 
 from __future__ import annotations
 
+import hashlib
 import io
+import os
 import threading
 import warnings
 from collections.abc import Iterator
@@ -18,6 +20,9 @@ from pathlib import Path
 from PIL import Image, ImageFile, UnidentifiedImageError
 
 DEFAULT_MAX_PIXELS = 50_000_000
+# Input-byte budget enforced *before* a file is buffered, so a small image followed by
+# gigabytes of trailing data cannot exhaust memory ahead of the pixel-limit check.
+DEFAULT_MAX_INPUT_BYTES = 256 * 1024 * 1024
 
 # Stable, machine-readable failure codes. Pillow's exception text varies between
 # versions, so callers and attestations should key off these codes, not messages.
@@ -27,6 +32,7 @@ TRUNCATED_IMAGE = "TRUNCATED_IMAGE"
 CORRUPT_IMAGE = "CORRUPT_IMAGE"
 INVALID_DIMENSIONS = "INVALID_DIMENSIONS"
 DECOMPRESSION_BOMB = "DECOMPRESSION_BOMB"
+INPUT_TOO_LARGE = "INPUT_TOO_LARGE"
 
 FAILURE_CODES = (
     EMPTY_FILE,
@@ -35,6 +41,7 @@ FAILURE_CODES = (
     CORRUPT_IMAGE,
     INVALID_DIMENSIONS,
     DECOMPRESSION_BOMB,
+    INPUT_TOO_LARGE,
 )
 
 # Pillow's pixel limit and truncated-load switch are process globals. Serialise our
@@ -78,6 +85,41 @@ def _validate_limit(max_pixels: int | None) -> int:
     return limit
 
 
+def _validate_input_limit(max_input_bytes: int | None) -> int:
+    limit = DEFAULT_MAX_INPUT_BYTES if max_input_bytes is None else max_input_bytes
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise ValueError(f"max_input_bytes must be a positive integer, got {max_input_bytes!r}")
+    return limit
+
+
+def read_input_bounded(path: str | Path, max_input_bytes: int | None = None) -> bytes:
+    """Read a file only if it fits ``max_input_bytes``; never buffers more than limit + 1 bytes.
+
+    Raises :class:`ImageLoadError` (``INPUT_TOO_LARGE``) for oversized files and lets
+    ``OSError`` (missing, permission denied, I/O error) propagate to the caller.
+    """
+    limit = _validate_input_limit(max_input_bytes)
+    with open(path, "rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        if size > limit:
+            raise ImageLoadError(INPUT_TOO_LARGE, f"Input is {size} bytes, above max_input_bytes={limit}")
+        data = handle.read(limit + 1)  # bounded even if the file grows after fstat
+    if len(data) > limit:
+        raise ImageLoadError(INPUT_TOO_LARGE, f"Input grew past max_input_bytes={limit} while reading")
+    return data
+
+
+def hash_file_bounded(path: str | Path, chunk_size: int = 1024 * 1024) -> tuple[str, int]:
+    """sha256 and size of a file using constant memory (for reporting oversized inputs)."""
+    digest = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(chunk_size), b""):
+            digest.update(block)
+            size += len(block)
+    return digest.hexdigest(), size
+
+
 def _classify_decode_error(exc: BaseException) -> str:
     text = str(exc).lower()
     if isinstance(exc, EOFError) or "truncat" in text:
@@ -85,7 +127,9 @@ def _classify_decode_error(exc: BaseException) -> str:
     return CORRUPT_IMAGE
 
 
-def load_image_guarded(source: str | Path | bytes, max_pixels: int | None = None) -> GuardedImage:
+def load_image_guarded(
+    source: str | Path | bytes, max_pixels: int | None = None, *, max_input_bytes: int | None = None
+) -> GuardedImage:
     """Fully decode an image or raise :class:`ImageLoadError`.
 
     Guarantees, regardless of caller-modified Pillow globals:
@@ -96,10 +140,21 @@ def load_image_guarded(source: str | Path | bytes, max_pixels: int | None = None
       also mapped to this code);
     * truncated or corrupt pixel data fails with ``TRUNCATED_IMAGE`` / ``CORRUPT_IMAGE``
       instead of being partially loaded (``ImageFile.LOAD_TRUNCATED_IMAGES`` is forced off);
+    * inputs larger than ``max_input_bytes`` fail with ``INPUT_TOO_LARGE`` before a path is
+      buffered (default :data:`DEFAULT_MAX_INPUT_BYTES`);
     * the returned image is fully loaded and detached from any file handle.
     """
     limit = _validate_limit(max_pixels)
-    data = source if isinstance(source, bytes) else Path(source).read_bytes()
+    byte_limit = _validate_input_limit(max_input_bytes)
+    if isinstance(source, bytes):
+        data = source
+        if len(data) > byte_limit:
+            raise ImageLoadError(INPUT_TOO_LARGE, f"Input is {len(data)} bytes, above max_input_bytes={byte_limit}", max_pixels=limit)
+    else:
+        try:
+            data = read_input_bounded(source, byte_limit)
+        except ImageLoadError as exc:
+            raise ImageLoadError(exc.code, exc.detail, max_pixels=limit) from exc
     if not data:
         raise ImageLoadError(EMPTY_FILE, "File is empty (0 bytes)", max_pixels=limit)
 
