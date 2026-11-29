@@ -3,8 +3,10 @@
 **Prepared:** 27 August 2026  
 **Updated:** 25 November 2026 (Australia/Perth)  
 **Project:** `cowlsly-skill_transparency_SKL-0004-v2.0`  
-**Status:** Active development, pre-release alpha (`2.0.0a3`)  
+**Status:** Active development, pre-release alpha (`2.0.0a5`)  
 **Primary goal:** Turn transparency handling into a target-aware, verifiable, repair-before-regeneration assurance system for Marla-AI and downstream repo workflows.
+
+**29 November 2026 (finisher run, AWST).** Stacked branch `finisher/p1-corrupt-and-bomb-guards` on `finisher/p1-fixture-corpus-and-lockfile` adds `transparency_assurance/safe_image.py`, a guarded loader used by the validator, repair and contact-sheet paths, plus 45 generated corrupt/truncated/decompression-bomb tests. Package `2.0.0a5`. Fixes uncaught `OSError` crashes on valid-CRC corrupt PNGs and truncated JPEGs.
 
 **25 November 2026, 11:11 AM AWST (manual finisher run).** Stacked branch `finisher/p1-fixture-corpus-and-lockfile` on PR #3 adds a 34-case deterministic fixture corpus and pinned `requirements*.lock` files. This does not complete the 30–50 *held-out* challenge suite or the false-acceptance benchmark; it locks current gate behaviour so later calibration cannot silently regress. Independent of, and stacked on, `finisher/p0-edge-qa-and-capability-tests`.
 
@@ -79,6 +81,7 @@ Latest observed development state at handoff:
 - `transparency_assurance/__init__.py`
 - `transparency_assurance/validator.py`
 - `transparency_assurance/repair.py`
+- `transparency_assurance/safe_image.py`
 - `transparency_assurance/checkerboard.py`
 - `transparency_assurance/composite.py`
 - `transparency_assurance/profiles.py`
@@ -159,8 +162,8 @@ Do not promote to production-ready v2 until these are solid.
 - Animation-aware alpha validation
 - EXIF/XMP sanitization policy
 - ICC preservation tests
-- corrupt/truncated image tests
-- decompression-bomb guard tests
+- [x] corrupt/truncated image tests (`tests/test_safe_image.py`, `2.0.0a5`)
+- [x] decompression-bomb guard tests (configurable inclusive `max_pixels`, `2.0.0a5`)
 - `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation
 - [x] dependency pinning / lockfile (`requirements.lock`, `requirements-dev.lock`)
 - release cleanup and reproducibility

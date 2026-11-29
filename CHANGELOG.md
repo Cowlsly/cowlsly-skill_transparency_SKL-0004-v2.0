@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.0.0-alpha.5
+
+### Added
+- `transparency_assurance.safe_image.load_image_guarded()`: a single guarded decode path for untrusted asset bytes. Empty, non-image, corrupt, truncated and oversized inputs raise `ImageLoadError` with a stable `failure_code` (`EMPTY_FILE`, `UNIDENTIFIED_IMAGE`, `TRUNCATED_IMAGE`, `CORRUPT_IMAGE`, `INVALID_DIMENSIONS`, `DECOMPRESSION_BOMB`).
+- Configurable decompression-bomb guard: `inspect_asset(..., max_pixels=N)`, `boundary_connected_flat_repair(..., max_pixels=N)` and `--max-pixels` on the `validate`, `attest`, `contact-sheet` and `repair` CLI commands (default 50,000,000). The limit is inclusive, checked against the *declared* header size before pixel data is decoded, and Pillow's `DecompressionBombWarning`/`DecompressionBombError` remain mapped to failures as a second line of defence.
+- `tests/test_safe_image.py`: 45 in-code generated positive/negative tests (no binary fixtures) for non-image bytes, PNGs truncated at several points, CRC bit-flips, valid-CRC corrupt or short pixel streams, truncated JPEG, header-declared 10-gigapixel bombs, the Pillow warning-only zone, inclusive limit boundaries, Pillow global restoration, invalid limits, valid PNG/JPEG/GIF/WebP loads, and repair/CLI failure paths.
+
+### Fixed
+- Corrupt or truncated pixel data that passed `Image.verify()` (for example a valid-CRC but broken `IDAT` stream, or a truncated JPEG) previously crashed `inspect_asset()` with an uncaught `OSError`; it now fails closed with `FILE_IDENTITY=FAIL` and `FAILED_QA_REGENERATE`.
+- A caller setting `ImageFile.LOAD_TRUNCATED_IMAGES = True` or `Image.MAX_IMAGE_PIXELS = None` can no longer turn a truncated or oversized image into a partial-pixel pass; the guard forces both for the duration of the decode and restores them afterwards.
+- `repair` and `contact-sheet` no longer decode sources unguarded; on a load failure they write no output, print an `IMAGE_LOAD_FAILED` JSON payload and exit 2.
+- `validator_version` in reports now comes from the package version instead of a stale hard-coded `2.0.0a3`.
+
+### Changed
+- Failed-decode reports add a top-level `load_failure_code` and `FILE_IDENTITY.metrics` (`failure_code`, `max_pixels`, and declared `width`/`height`/`pixels` when known). Successful reports record `pixels` and `max_pixels` in `FILE_IDENTITY.metrics`.
+- The SHA-256, file size and decoded pixels in a report now all come from a single read of the file bytes.
+- Package version `2.0.0a5`.
+
+### Still experimental
+- `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation.
+- APNG/frame-aware validation (the pixel guard applies per frame; there is no total-frame budget yet) and richer PNG source-representation reporting.
+- EXIF/XMP policy and ICC preservation tests.
+- Semantic visual grading and a measured false-acceptance benchmark.
+
 ## 2.0.0-alpha.4
 
 ### Added

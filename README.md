@@ -19,10 +19,11 @@ Transparency is a **verifiable output contract**, not merely the phrase “trans
 
 The most important quality metric is **false acceptance rate**: a broken asset should almost never be declared complete.
 
-## Current v2 status (`2.0.0a4`)
+## Current v2 status (`2.0.0a5`)
 
 - Target-aware profile system.
 - File-level PNG/alpha validation.
+- Guarded image decoding: corrupt, truncated, non-image and decompression-bomb inputs fail closed with a stable `load_failure_code` (configurable `--max-pixels`).
 - Mode-aware edge QA (halo and chroma-spill fail; shadows, glow, hair/fur, and translucency pass).
 - Honest capability-state reporting, including when final bytes are not accessible (`transparency unavailable`).
 - Boundary-connected flat-background repair helper.
@@ -40,6 +41,8 @@ This is still a pre-release alpha. Do not promote v2 as production-ready until t
 python -m pip install -r requirements-dev.lock
 python -m pip install -e . --no-deps
 transparency validate path/to/asset.png --profile repo-generic --json qa.json
+# Tighten the decompression-bomb guard (default 50,000,000 declared pixels):
+transparency validate path/to/asset.png --max-pixels 16777216
 # When final file bytes cannot be inspected:
 transparency unavailable --visual-only --json qa.json
 pytest

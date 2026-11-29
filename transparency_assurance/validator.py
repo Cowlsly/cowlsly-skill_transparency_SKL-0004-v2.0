@@ -2,27 +2,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-import warnings
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
+from . import __version__
 from .checkerboard import detect_baked_checkerboard
 from .edge_quality import evaluate_edge_quality
 from .profiles import TransparencyPolicy, get_profile
+from .safe_image import DECOMPRESSION_BOMB, DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
 
-MAX_PIXELS = 50_000_000
-
-
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+MAX_PIXELS = DEFAULT_MAX_PIXELS
 
 
 def _state(value: bool | None, reason: str, metrics: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -34,11 +27,22 @@ def _not_applicable(reason: str, metrics: dict[str, Any] | None = None) -> dict[
     return {"status": "NOT_APPLICABLE", "reason": reason, "metrics": metrics or {}}
 
 
-def inspect_asset(path: str | Path, profile_name: str = "repo-generic") -> dict[str, Any]:
+def inspect_asset(
+    path: str | Path,
+    profile_name: str = "repo-generic",
+    *,
+    max_pixels: int | None = None,
+) -> dict[str, Any]:
+    """Run deterministic QA on asset bytes.
+
+    ``max_pixels`` caps declared ``width * height`` (decompression-bomb guard); it defaults
+    to :data:`MAX_PIXELS`. Unreadable, corrupt, truncated or oversized inputs fail closed
+    with ``FILE_IDENTITY=FAIL``, a stable ``load_failure_code`` and ``FAILED_QA_REGENERATE``.
+    """
     path = Path(path)
     profile = get_profile(profile_name)
     report: dict[str, Any] = {
-        "validator_version": "2.0.0a3",
+        "validator_version": __version__,
         "asset_profile": profile_name,
         "profile": asdict(profile),
         "source_path": str(path),
@@ -53,34 +57,25 @@ def inspect_asset(path: str | Path, profile_name: str = "repo-generic") -> dict[
         report["target_compliant"] = False
         return report
 
-    report["sha256"] = _sha256(path)
-    report["file_size_bytes"] = path.stat().st_size
+    data = path.read_bytes()
+    report["sha256"] = hashlib.sha256(data).hexdigest()
+    report["file_size_bytes"] = len(data)
 
-    old_max = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_PIXELS
+    limit = MAX_PIXELS if max_pixels is None else max_pixels
     try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            try:
-                probe = Image.open(path)
-                probe.verify()
-            except (Image.DecompressionBombWarning, Image.DecompressionBombError) as exc:
-                report["gates"]["FILE_IDENTITY"] = _state(False, f"Unsafe image dimensions: {exc}")
-                report["capability_state"] = "FAILED_QA_REGENERATE"
-                report["target_compliant"] = False
-                return report
-            except (UnidentifiedImageError, OSError, ValueError) as exc:
-                report["gates"]["FILE_IDENTITY"] = _state(False, f"Image verification failed: {exc}")
-                report["capability_state"] = "FAILED_QA_REGENERATE"
-                report["target_compliant"] = False
-                return report
-            for item in caught:
-                report["warnings"].append(str(item.message))
-
-        im = Image.open(path)
-        im.load()
-    finally:
-        Image.MAX_IMAGE_PIXELS = old_max
+        loaded = load_image_guarded(data, max_pixels=limit)
+    except ImageLoadError as exc:
+        if exc.code == DECOMPRESSION_BOMB:
+            reason = f"Unsafe image dimensions: {exc.detail}"
+        else:
+            reason = f"Image verification failed: {exc.detail}"
+        report["gates"]["FILE_IDENTITY"] = _state(False, reason, exc.metrics())
+        report["load_failure_code"] = exc.code
+        report["capability_state"] = "FAILED_QA_REGENERATE"
+        report["target_compliant"] = False
+        return report
+    report["warnings"].extend(loaded.warnings)
+    im = loaded.image
 
     report.update({
         "format": im.format,
@@ -96,7 +91,11 @@ def inspect_asset(path: str | Path, profile_name: str = "repo-generic") -> dict[
             "srgb": im.info.get("srgb"),
         },
     })
-    report["gates"]["FILE_IDENTITY"] = _state(True, f"Decoded as {im.format}")
+    report["gates"]["FILE_IDENTITY"] = _state(
+        True,
+        f"Decoded as {im.format}",
+        {"pixels": loaded.pixels, "max_pixels": loaded.max_pixels},
+    )
 
     if im.format != "PNG":
         report["warnings"].append("Current deterministic alpha metrics are PNG-first; other formats require a dedicated format profile.")
@@ -177,7 +176,7 @@ def inspect_asset(path: str | Path, profile_name: str = "repo-generic") -> dict[
 
     width_ok = profile.width is None or im.width == profile.width
     height_ok = profile.height is None or im.height == profile.height
-    bytes_ok = profile.max_bytes is None or path.stat().st_size <= profile.max_bytes
+    bytes_ok = profile.max_bytes is None or len(data) <= profile.max_bytes
     target_ok = width_ok and height_ok and bytes_ok
     if profile.transparency == TransparencyPolicy.FORBIDDEN:
         target_ok = target_ok and alpha.min() == 255
@@ -245,7 +244,7 @@ def report_without_asset_bytes(
         default_reason = "Native transparency was requested but final output bytes were not accessible"
     message = reason or default_reason
     return {
-        "validator_version": "2.0.0a3",
+        "validator_version": __version__,
         "asset_profile": profile_name,
         "profile": asdict(profile),
         "source_path": source_path,
