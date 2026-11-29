@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.0.0-alpha.6
+
+### Added
+- `transparency_assurance.alpha_diff`: `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation. `compare_alpha_images()` / `compare_alpha_files()` diff the edited output's alpha against the pre-edit source and return a deterministic `code`, every triggered `failure_codes` entry, and measured metrics (`max_abs_delta`, `mean_abs_delta`, `changed_pixels`, `changed_fraction`, `opaque_mask_iou`, non-opaque pixel counts, alpha SHA-256s, sizes/modes, alpha-representation flags and the thresholds used).
+- Stable codes: `ALPHA_PRESERVED`; failures `DIMENSION_MISMATCH`, `ALPHA_LOST`, `ALPHA_MAX_DELTA_EXCEEDED`, `ALPHA_CHANGED_FRACTION_EXCEEDED`, `ALPHA_MASK_IOU_BELOW_MIN`; capability codes `SOURCE_NOT_PROVIDED`, `SOURCE_NOT_ACCESSIBLE`, `SOURCE_LOAD_FAILED`.
+- `AlphaDiffThresholds` (validated): `max_abs_delta=8`, `change_tolerance=2`, `max_changed_fraction=0.001`, `min_mask_iou=0.995`, `mask_threshold=128`.
+- `inspect_asset(..., edit_preserve_alpha=, edit_source=, alpha_thresholds=)` adds an `EDIT_PRESERVE_ALPHA` gate (code in `metrics.alpha_diff_code`) and a top-level `edit_alpha_diff` object. The source is decoded with `load_image_guarded` under the same `max_pixels`.
+- CLI: `--source`/`--reference`, `--edit-preserve-alpha`, `--alpha-max-delta`, `--alpha-change-tolerance`, `--alpha-max-changed-fraction`, `--alpha-min-iou`, `--alpha-mask-threshold` on `validate` and `attest`; `attest` output now also prints `capability_state` (and `edit_alpha_diff_code` when present); `unavailable --edit-preserve-alpha` adds an UNVERIFIED gate.
+- New capability state `EDIT_PRESERVE_ALPHA_UNVERIFIED`: alpha preservation was requested but no usable source was available. Never `target_compliant`; other gate failures take precedence.
+- Attestation schema: `EDIT_PRESERVE_ALPHA_UNVERIFIED`, `edit_alpha_diff` and `load_failure_code`.
+- `tests/test_edit_preserve_alpha.py`: 44 in-code generated positive/negative tests (154 total).
+
+### Still experimental
+- APNG/frame-aware validation (alpha diff compares the first frame only) and richer PNG source-representation reporting.
+- EXIF/XMP policy and ICC preservation tests.
+- Per-mode/profile calibration of alpha-diff thresholds.
+- Semantic visual grading and a measured false-acceptance benchmark.
+
 ## 2.0.0-alpha.5
 
 ### Added

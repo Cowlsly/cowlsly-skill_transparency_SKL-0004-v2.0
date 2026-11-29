@@ -10,12 +10,16 @@ import numpy as np
 from PIL import Image
 
 from . import __version__
+from .alpha_diff import AlphaDiffThresholds, compare_alpha_files
 from .checkerboard import detect_baked_checkerboard
 from .edge_quality import evaluate_edge_quality
 from .profiles import TransparencyPolicy, get_profile
 from .safe_image import DECOMPRESSION_BOMB, DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
 
 MAX_PIXELS = DEFAULT_MAX_PIXELS
+
+EDIT_PRESERVE_ALPHA_GATE = "EDIT_PRESERVE_ALPHA"
+EDIT_PRESERVE_ALPHA_UNVERIFIED = "EDIT_PRESERVE_ALPHA_UNVERIFIED"
 
 
 def _state(value: bool | None, reason: str, metrics: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -32,15 +36,25 @@ def inspect_asset(
     profile_name: str = "repo-generic",
     *,
     max_pixels: int | None = None,
+    edit_preserve_alpha: bool = False,
+    edit_source: str | Path | None = None,
+    alpha_thresholds: AlphaDiffThresholds | None = None,
 ) -> dict[str, Any]:
     """Run deterministic QA on asset bytes.
 
     ``max_pixels`` caps declared ``width * height`` (decompression-bomb guard); it defaults
     to :data:`MAX_PIXELS`. Unreadable, corrupt, truncated or oversized inputs fail closed
     with ``FILE_IDENTITY=FAIL``, a stable ``load_failure_code`` and ``FAILED_QA_REGENERATE``.
+
+    ``edit_preserve_alpha`` (implied by ``edit_source``) adds the ``EDIT_PRESERVE_ALPHA``
+    gate: the output's alpha is diffed against the pre-edit ``edit_source`` (decoded with
+    the same guarded loader and ``max_pixels``) using ``alpha_thresholds``. Without a
+    usable source the gate is ``UNVERIFIED``, ``target_compliant`` is False and the
+    capability state is ``EDIT_PRESERVE_ALPHA_UNVERIFIED`` rather than a verified state.
     """
     path = Path(path)
     profile = get_profile(profile_name)
+    edit_requested = bool(edit_preserve_alpha or edit_source is not None)
     report: dict[str, Any] = {
         "validator_version": __version__,
         "asset_profile": profile_name,
@@ -53,6 +67,8 @@ def inspect_asset(
 
     if not path.exists() or not path.is_file():
         report["gates"]["FILE_IDENTITY"] = _state(False, "File does not exist or is not a regular file")
+        if edit_requested:
+            report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(None, "Edited output bytes were not inspected")
         report["capability_state"] = "NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE"
         report["target_compliant"] = False
         return report
@@ -71,6 +87,8 @@ def inspect_asset(
             reason = f"Image verification failed: {exc.detail}"
         report["gates"]["FILE_IDENTITY"] = _state(False, reason, exc.metrics())
         report["load_failure_code"] = exc.code
+        if edit_requested:
+            report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(None, "Edited output failed guarded decode; alpha preservation not measured")
         report["capability_state"] = "FAILED_QA_REGENERATE"
         report["target_compliant"] = False
         return report
@@ -195,14 +213,29 @@ def inspect_asset(
             roundtrip.unlink()
     report["gates"]["ROUND_TRIP"] = _state(round_ok, "Normalized PNG round-trip alpha preservation")
 
+    edit_unverified = False
+    if edit_requested:
+        diff = compare_alpha_files(edit_source, im, alpha_thresholds, max_pixels=limit)
+        gate_metrics = {"alpha_diff_code": diff.code, "failure_codes": diff.failure_codes, **diff.metrics}
+        report["gates"][EDIT_PRESERVE_ALPHA_GATE] = _state(
+            None if diff.status == "UNVERIFIED" else diff.status == "PASS", diff.reason, gate_metrics
+        )
+        report["edit_alpha_diff"] = diff.as_dict()
+        edit_unverified = diff.status == "UNVERIFIED"
+        if edit_unverified:
+            report["warnings"].append(diff.reason)
+
     hard_fail = any(
         gate["status"] == "FAIL"
         for name, gate in report["gates"].items()
         if name not in {"SEMANTIC_TRANSPARENCY"}
     )
-    report["target_compliant"] = bool(target_ok and not hard_fail)
+    report["target_compliant"] = bool(target_ok and not hard_fail and not edit_unverified)
     if report["target_compliant"]:
         report["capability_state"] = "VERIFIED_TARGET_COMPLIANT"
+    elif edit_unverified and target_ok and not hard_fail:
+        # Every inspected gate passed, but the requested edit contract could not be measured.
+        report["capability_state"] = EDIT_PRESERVE_ALPHA_UNVERIFIED
     elif report["gates"]["FILE_IDENTITY"]["status"] == "FAIL":
         report["capability_state"] = "FAILED_QA_REGENERATE"
     else:
@@ -230,6 +263,7 @@ def report_without_asset_bytes(
     profile_name: str = "repo-generic",
     source_path: str | None = None,
     reason: str | None = None,
+    edit_preserve_alpha: bool = False,
 ) -> dict[str, Any]:
     """Tell the truth when final output bytes cannot be inspected.
 
@@ -243,12 +277,15 @@ def report_without_asset_bytes(
         state = "NATIVE_ALPHA_REQUESTED_FILE_NOT_ACCESSIBLE"
         default_reason = "Native transparency was requested but final output bytes were not accessible"
     message = reason or default_reason
+    gates = {name: _state(None, message) for name in UNVERIFIED_WHEN_BYTES_UNAVAILABLE}
+    if edit_preserve_alpha:
+        gates[EDIT_PRESERVE_ALPHA_GATE] = _state(None, message)
     return {
         "validator_version": __version__,
         "asset_profile": profile_name,
         "profile": asdict(profile),
         "source_path": source_path,
-        "gates": {name: _state(None, message) for name in UNVERIFIED_WHEN_BYTES_UNAVAILABLE},
+        "gates": gates,
         "warnings": [message],
         "repair_history": [],
         "capability_state": state,

@@ -19,11 +19,12 @@ Transparency is a **verifiable output contract**, not merely the phrase “trans
 
 The most important quality metric is **false acceptance rate**: a broken asset should almost never be declared complete.
 
-## Current v2 status (`2.0.0a5`)
+## Current v2 status (`2.0.0a6`)
 
 - Target-aware profile system.
 - File-level PNG/alpha validation.
 - Guarded image decoding: corrupt, truncated, non-image and decompression-bomb inputs fail closed with a stable `load_failure_code` (configurable `--max-pixels`).
+- `EDIT_PRESERVE_ALPHA` before/after alpha-diff gate (`--source`/`--reference`): dimension mismatch, lost alpha, and per-pixel delta / changed-fraction / opaque-mask IoU beyond configurable thresholds fail with stable codes; a request without a usable source reports `EDIT_PRESERVE_ALPHA_UNVERIFIED`, never a pass.
 - Mode-aware edge QA (halo and chroma-spill fail; shadows, glow, hair/fur, and translucency pass).
 - Honest capability-state reporting, including when final bytes are not accessible (`transparency unavailable`).
 - Boundary-connected flat-background repair helper.
@@ -43,6 +44,10 @@ python -m pip install -e . --no-deps
 transparency validate path/to/asset.png --profile repo-generic --json qa.json
 # Tighten the decompression-bomb guard (default 50,000,000 declared pixels):
 transparency validate path/to/asset.png --max-pixels 16777216
+# EDIT_PRESERVE_ALPHA: diff the edited output's alpha against the pre-edit source
+transparency validate edited.png --source original.png --json qa.json
+# Loosen/tighten tolerances (defaults: max delta 8, change tolerance 2, changed fraction 0.001, IoU 0.995)
+transparency attest edited.png --source original.png --alpha-max-delta 4 --alpha-min-iou 0.999 --json qa.json
 # When final file bytes cannot be inspected:
 transparency unavailable --visual-only --json qa.json
 pytest
@@ -60,6 +65,7 @@ Refresh pins with `uv pip compile pyproject.toml --python-version 3.12 -o requir
 - `FAILED_QA_REPAIRABLE`
 - `FAILED_QA_REGENERATE`
 - `TARGET_FORBIDS_TRANSPARENCY`
+- `EDIT_PRESERVE_ALPHA_UNVERIFIED` (alpha preservation was requested but no usable pre-edit source was available; never compliant)
 
 ## Development rule
 
