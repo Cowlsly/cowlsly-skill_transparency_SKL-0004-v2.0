@@ -1,0 +1,10 @@
+# Source distribution contents. The sdist must be able to run the full test suite
+# (tests read schemas/ from the project root) and rebuild the wheel.
+include LICENSE NOTICE README.md CHANGELOG.md SECURITY.md SKILL.md RELEASING.md
+include PROJECT_HANDOFF.md EVERLOOM.md EVERLOOM_STATE.md
+include requirements.lock requirements-dev.lock requirements-release.in requirements-release.lock
+recursive-include schemas *.json
+recursive-include profiles *.json
+recursive-include tests *.py *.md
+recursive-include scripts *.py
+global-exclude __pycache__ *.py[cod]

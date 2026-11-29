@@ -1,15 +1,31 @@
 [build-system]
-requires = ["setuptools>=75", "wheel"]
+# Upper bounds keep isolated builds on a known-good backend. Release builds use the
+# exact pins in requirements-release.lock with `--no-isolation` (see RELEASING.md).
+requires = ["setuptools>=77,<81", "wheel>=0.45,<1"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "marla-transparency-assurance"
-version = "2.0.0a9"
+version = "2.0.0a10"
 description = "Target-aware true-alpha asset validation and repair toolkit for Marla-AI Transparency SKL-0004"
 readme = "README.md"
 requires-python = ">=3.11"
-license = {text = "Apache-2.0"}
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 authors = [{name = "Cowlsly"}]
+keywords = ["transparency", "alpha", "png", "image-qa", "asset-validation"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Multimedia :: Graphics",
+  "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
   "Pillow>=11.3,<13",
   "numpy>=2.0,<3",
@@ -18,8 +34,17 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.4,<9"]
 
+[project.urls]
+Homepage = "https://github.com/Cowlsly/cowlsly-skill_transparency_SKL-0004-v2.0"
+Source = "https://github.com/Cowlsly/cowlsly-skill_transparency_SKL-0004-v2.0"
+Changelog = "https://github.com/Cowlsly/cowlsly-skill_transparency_SKL-0004-v2.0/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Cowlsly/cowlsly-skill_transparency_SKL-0004-v2.0/issues"
+
 [project.scripts]
 transparency = "transparency_assurance.cli:main"
+
+[tool.setuptools]
+include-package-data = false
 
 [tool.setuptools.packages.find]
 include = ["transparency_assurance*"]

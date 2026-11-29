@@ -19,7 +19,7 @@ Transparency is a **verifiable output contract**, not merely the phrase “trans
 
 The most important quality metric is **false acceptance rate**: a broken asset should almost never be declared complete.
 
-## Current v2 status (`2.0.0a9`)
+## Current v2 status (`2.0.0a10`)
 
 - Target-aware profile system.
 - File-level PNG/alpha validation.
@@ -33,7 +33,8 @@ The most important quality metric is **false acceptance rate**: a broken asset s
 - Boundary-connected flat-background repair helper.
 - Machine-readable QA attestation.
 - Pytest regression suite, including a 34-case deterministic fixture corpus.
-- GitHub Actions CI.
+- GitHub Actions CI on push to `main` and on pull requests (locked 3.12 tests, reproducible-build job that also runs the sdist's own tests, unlocked 3.11 tests).
+- Reproducible release builds: `python scripts/reproducible_build.py` builds the sdist and wheel twice from git-tracked files with `SOURCE_DATE_EPOCH` and the pinned toolchain in `requirements-release.lock`, and fails unless they are byte-identical. See `RELEASING.md` for the release checklist.
 - Master behavioral specification in `SKILL.md`.
 
 This is still a pre-release alpha. Do not promote v2 as production-ready until the expanded fixture corpus and false-acceptance benchmark exist.
@@ -61,7 +62,7 @@ transparency unavailable --visual-only --json qa.json
 pytest
 ```
 
-Refresh pins with `uv pip compile pyproject.toml --python-version 3.12 -o requirements.lock` and the same command plus `--extra dev -o requirements-dev.lock`.
+Refresh pins with `uv pip compile pyproject.toml --python-version 3.12 -o requirements.lock` and the same command plus `--extra dev -o requirements-dev.lock`. The build toolchain is pinned in `requirements-release.lock` (`uv pip compile requirements-release.in --python-version 3.12 -o requirements-release.lock`).
 
 ## Capability states
 
