@@ -333,18 +333,24 @@ def test_colour_metadata_invalid(ctype, payload, code):
 
 # ---------------------------------------------------------------- APNG
 
-def test_apng_flagged_multi_frame_first_frame_only(tmp_path):
+def test_apng_flagged_multi_frame_all_frames_validated(tmp_path):
     data = _apng(3)
     rep = describe_source_representation(data)
     anim = rep["animation"]
     assert anim["is_animated"] is True and anim["frame_count"] == 3 and anim["fctl_chunks"] == 3
     assert anim["num_plays"] == 0 and anim["default_image_is_first_frame"] is True
-    assert anim["validated_frames"] == 1
-    assert "only the first frame" in anim["note"] and anim["note"] in rep["notes"]
+    # The parser never decodes frames; inspect_asset fills in validated_frames.
+    assert anim["validated_frames"] is None
+    assert "ANIMATION_ALPHA" in anim["note"] and anim["note"] in rep["notes"]
     assert rep["chunks"]["fdat_chunks"] == 2 and rep["parse_issues"] == []
     report = inspect_asset(_write(tmp_path, data))
-    assert report["source_representation"]["animation"]["frame_count"] == 3
-    assert anim["note"] in report["warnings"]
+    ranim = report["source_representation"]["animation"]
+    assert ranim["frame_count"] == 3 and ranim["validated_frames"] == 3
+    # Third frame (alpha 255 everywhere) has no meaningful alpha under repo-generic.
+    assert "first failing frame 2" in ranim["note"] and ranim["note"] in report["source_representation"]["notes"]
+    assert anim["note"] not in report["source_representation"]["notes"]
+    assert not any("first frame" in w for w in report["warnings"])
+    assert report["animation_alpha"]["first_failing_frame"] == 2
     _check(report["source_representation"], SR_SCHEMA)
 
 
@@ -361,7 +367,7 @@ def test_apng_default_image_not_part_of_animation():
 def test_static_png_not_animated(tmp_path):
     rep = describe_source_representation(_pil_png(_rgba()))
     assert rep["animation"] == {"is_animated": False, "frame_count": 1, "num_plays": None, "fctl_chunks": 0,
-                                "default_image_is_first_frame": None, "validated_frames": 1, "note": None}
+                                "default_image_is_first_frame": None, "validated_frames": None, "note": None}
     report = inspect_asset(_write(tmp_path, _pil_png(_rgba())))
     assert not any("first frame" in w for w in report["warnings"])
 
@@ -545,8 +551,10 @@ def test_animated_gif_fallback_multi_frame_note(tmp_path):
     path = _write(tmp_path, buf.getvalue(), "anim.gif")
     report = inspect_asset(path)
     anim = report["source_representation"]["animation"]
-    assert anim["is_animated"] is True and anim["frame_count"] == 3 and "first frame" in anim["note"]
-    assert anim["note"] in report["warnings"]
+    assert anim["is_animated"] is True and anim["frame_count"] == 3 and anim["validated_frames"] == 3
+    # No transparency at all: every frame fails FRAME_ALPHA_LOST under repo-generic.
+    assert "all 3 frames validated; first failing frame 0" in anim["note"]
+    assert report["gates"]["ANIMATION_ALPHA"]["status"] == "FAIL"
 
 
 def test_pillow_colour_key_and_icc():
@@ -594,4 +602,4 @@ def test_non_png_load_failure_has_no_source_representation(tmp_path):
 
 def test_report_validator_version_bumped():
     from transparency_assurance import __version__
-    assert __version__ == "2.0.0a7"
+    assert __version__ == "2.0.0a8"

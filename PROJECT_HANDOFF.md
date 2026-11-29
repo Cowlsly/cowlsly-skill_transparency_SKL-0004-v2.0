@@ -3,8 +3,10 @@
 **Prepared:** 27 August 2026  
 **Updated:** 29 November 2026 (Australia/Perth)  
 **Project:** `cowlsly-skill_transparency_SKL-0004-v2.0`  
-**Status:** Active development, pre-release alpha (`2.0.0a7`)  
+**Status:** Active development, pre-release alpha (`2.0.0a8`)  
 **Primary goal:** Turn transparency handling into a target-aware, verifiable, repair-before-regeneration assurance system for Marla-AI and downstream repo workflows.
+
+**29 November 2026, ~10:40 PM AWST (finisher run).** Stacked branch `finisher/p1-animation-aware-alpha` on `finisher/p1-png-source-representation` adds `transparency_assurance/animation.py`. Every composited frame of an APNG, animated GIF or animated WebP is validated (`ANIMATION_ALPHA` gate, `animation_alpha` report with a per-frame summary and `first_failing_frame`): `FRAME_ALPHA_LOST`, `FRAME_TRANSPARENCY_FORBIDDEN` and `FRAME_FAKE_CHECKERBOARD`, and any failing frame fails the gate. Decoding is bounded by `max_frames` (1000) and `max_total_frame_pixels` (frames x w x h, default 4 x `max_pixels`); exceeding either, or a frame decode failure, fails closed (`FAILED_QA_REGENERATE`). `EDIT_PRESERVE_ALPHA` now diffs animations frame by frame (`FRAME_COUNT_MISMATCH` fails). The first-frame-only warning is replaced by an accurate `validated_frames`/note. Schema updated. 52 generated tests, 293 total. Package `2.0.0a8`. Merge order: #3 → #4 → #5 → #6 → #7 → #8.
 
 **29 November 2026, ~9:45 PM AWST (finisher run).** Stacked branch `finisher/p1-png-source-representation` on `finisher/p1-edit-preserve-alpha-diff` adds `transparency_assurance/png_source.py`. A bounded PNG chunk reader reports bit depth, colour type, interlace, palette/`tRNS` transparency, `iCCP`/`sRGB`/`gAMA`/`cHRM` and APNG `acTL`/`fcTL` frames as a deterministic `source_representation` object (schema updated), with `transparency_mechanism` = `alpha_channel` / `trns_palette` / `trns_single_colour` / `none`. Truncated or malformed PNGs give stable `parse_issues` codes instead of crashing. Non-PNG formats fall back to Pillow info. APNG/multi-frame sources are flagged with a warning that only the first frame's alpha is validated. 87 generated tests, 241 total. Package `2.0.0a7`. Merge order: #3 → #4 → #5 → #6 → #7.
 
@@ -162,13 +164,13 @@ Do not promote to production-ready v2 until these are solid.
 ## 6. P1 Roadmap
 
 - [x] Expand deterministic fixture corpus to ~30–50 cases (34 synthetic cases in `tests/fixtures/corpus.py`; not yet a held-out/generated challenge suite)
-- [x] PNG source representation reporting: bit depth, explicit alpha, palette transparency, `tRNS`, color profile/gamma metadata, APNG frames (`transparency_assurance/png_source.py`, `source_representation`, `2.0.0a7`; APNG flagged, first frame validated only)
-- Animation-aware alpha validation
+- [x] PNG source representation reporting: bit depth, explicit alpha, palette transparency, `tRNS`, color profile/gamma metadata, APNG frames (`transparency_assurance/png_source.py`, `source_representation`, `2.0.0a7`)
+- [x] Animation-aware alpha validation (`transparency_assurance/animation.py`, `ANIMATION_ALPHA` gate, frame/pixel budget, frame-by-frame alpha diff, `2.0.0a8`)
 - EXIF/XMP sanitization policy
 - ICC preservation tests
 - [x] corrupt/truncated image tests (`tests/test_safe_image.py`, `2.0.0a5`)
 - [x] decompression-bomb guard tests (configurable inclusive `max_pixels`, `2.0.0a5`)
-- [x] `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation (`transparency_assurance/alpha_diff.py`, `--source`, `2.0.0a6`; thresholds not yet calibrated per mode/profile, first frame only)
+- [x] `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation (`transparency_assurance/alpha_diff.py`, `--source`, `2.0.0a6`; thresholds not yet calibrated per mode/profile; frame-by-frame for animations since `2.0.0a8`)
 - [x] dependency pinning / lockfile (`requirements.lock`, `requirements-dev.lock`)
 - release cleanup and reproducibility
 

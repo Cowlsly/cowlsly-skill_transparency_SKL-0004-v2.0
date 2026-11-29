@@ -86,13 +86,15 @@ COLOR_TYPES = {
     6: ("rgba", 4, (8, 16)),
 }
 
+# Chunk/info parsing never decodes frames; ``validated_frames`` stays None here and is
+# filled in (with an accurate note) by the animation-aware validator.
 APNG_FIRST_FRAME_NOTE = (
-    "APNG with {n} frames: only the first frame (the default image) is decoded and its "
-    "alpha validated; animation-aware alpha validation is not implemented."
+    "APNG with {n} frames: source-representation parsing does not decode frames; "
+    "per-frame alpha is checked by the ANIMATION_ALPHA gate."
 )
 MULTI_FRAME_NOTE = (
-    "Multi-frame {fmt} with {n} frames: only the first frame's alpha is validated; "
-    "animation-aware alpha validation is not implemented."
+    "Multi-frame {fmt} with {n} frames: source-representation parsing does not decode frames; "
+    "per-frame alpha is checked by the ANIMATION_ALPHA gate."
 )
 
 _PILLOW_MODE_BITS = {
@@ -224,7 +226,7 @@ def _base(container: str | None, parser: str) -> dict[str, Any]:
             "num_plays": None,
             "fctl_chunks": 0,
             "default_image_is_first_frame": None,
-            "validated_frames": 1,
+            "validated_frames": None,
             "note": None,
         },
         "chunks": None,

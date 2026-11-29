@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .alpha_diff import AlphaDiffThresholds
+from .animation import DEFAULT_MAX_FRAMES, FRAME_BUDGET_MULTIPLIER
 from .composite import DEFAULT_BACKGROUNDS, make_contact_sheet
 from .profiles import PROFILES
 from .repair import boundary_connected_flat_repair
@@ -45,6 +46,15 @@ def _add_edit_alpha_options(cmd: argparse.ArgumentParser) -> None:
     group.add_argument("--alpha-mask-threshold", type=_alpha_level, default=defaults.mask_threshold, help=f"Alpha level counted as opaque region (default {defaults.mask_threshold})")
 
 
+def _add_animation_options(cmd: argparse.ArgumentParser) -> None:
+    group = cmd.add_argument_group("Animation budget", "Bounds on frame decoding for APNG / animated GIF / animated WebP")
+    group.add_argument("--max-frames", type=_positive_int, default=DEFAULT_MAX_FRAMES, help=f"Maximum declared frame count (default {DEFAULT_MAX_FRAMES})")
+    group.add_argument(
+        "--max-total-frame-pixels", type=_positive_int, default=None,
+        help=f"Maximum frames*width*height decoded (default {FRAME_BUDGET_MULTIPLIER} x --max-pixels)",
+    )
+
+
 def _inspect(args: argparse.Namespace) -> dict:
     try:
         thresholds = AlphaDiffThresholds(
@@ -63,6 +73,8 @@ def _inspect(args: argparse.Namespace) -> dict:
         edit_preserve_alpha=args.edit_preserve_alpha,
         edit_source=args.edit_source,
         alpha_thresholds=thresholds,
+        max_frames=args.max_frames,
+        max_total_frame_pixels=args.max_total_frame_pixels,
     )
 
 
@@ -81,6 +93,7 @@ def main() -> None:
     validate.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     validate.add_argument("--json", dest="json_path")
     _add_edit_alpha_options(validate)
+    _add_animation_options(validate)
 
     attest = sub.add_parser("attest", help="Write a machine-readable QA attestation")
     attest.add_argument("asset")
@@ -88,6 +101,7 @@ def main() -> None:
     attest.add_argument("--profile", default="repo-generic", choices=sorted(PROFILES))
     attest.add_argument("--json", dest="json_path", required=True)
     _add_edit_alpha_options(attest)
+    _add_animation_options(attest)
 
     sheet = sub.add_parser("contact-sheet", help="Create linear-light QA composites on contrasting backgrounds")
     sheet.add_argument("asset")
@@ -127,6 +141,9 @@ def main() -> None:
         summary = {"attestation": args.json_path, "target_compliant": report.get("target_compliant"), "capability_state": report.get("capability_state")}
         if "edit_alpha_diff" in report:
             summary["edit_alpha_diff_code"] = report["edit_alpha_diff"]["code"]
+        if "animation_alpha" in report:
+            summary["animation_alpha_code"] = report["animation_alpha"]["code"]
+            summary["first_failing_frame"] = report["animation_alpha"]["first_failing_frame"]
         print(json.dumps(summary, indent=2))
         raise SystemExit(0 if report.get("target_compliant") else 2)
 
