@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.0.0-alpha.10
+
+### Added
+- Reproducible release build: `scripts/reproducible_build.py` copies only git-tracked files into a temporary tree, builds the sdist and wheel twice with `SOURCE_DATE_EPOCH` (default: `HEAD` commit time) and the pinned backend (`--no-isolation`), re-packs the sdist deterministically (sorted members, fixed mtimes, uid/gid 0, empty owner names, fixed gzip header), fails unless both builds are byte-identical, and writes `dist/SHA256SUMS`. `--require-clean` refuses a dirty worktree; `--once` skips the comparison.
+- `requirements-release.in` / `requirements-release.lock`: pinned build toolchain (`build` 1.6.1, `setuptools` 80.10.2, `wheel` 0.48.0).
+- `MANIFEST.in`: the sdist now ships `schemas/`, `profiles/`, `tests/fixtures/`, `tests/__init__.py`, the lockfiles, `scripts/` and the docs, so its own test suite runs (previously the sdist lacked `schemas/` and `tests/fixtures/`, so the tests could not run from it).
+- `RELEASING.md`: version scheme, stage definitions (alpha/beta/rc/final), lockfile refresh commands, reproducible-build procedure and a release checklist.
+- `tests/test_release.py` (23 tests): version consistency across `pyproject.toml`, `__version__`, the top `CHANGELOG.md` heading, README and handoff status, and the trove `Development Status`; complete packaging metadata; every lockfile fully pinned, runtime lock equal to declared dependencies, dev lock a consistent superset, release lock covering the build backend, locked versions inside declared ranges; schemas are valid JSON; `profiles/*.json` agree with the built-in `PROFILES`; no stray/generated files, secrets or conflict markers tracked; CI workflow shape; and, when the release toolchain is installed, a double build that must be byte-identical with a normalised, self-contained sdist and a wheel holding only the package and its metadata.
+
+### Changed
+- CI (`.github/workflows/ci.yml`) now runs on `push` to `main` and on pull requests (previously `workflow_dispatch` only): locked Python 3.12 tests; a reproducible-build job that builds twice, installs the wheel and runs the extracted sdist's own test suite, and uploads `dist/`; and an unlocked Python 3.11 test job for the declared `requires-python`. Free GitHub-hosted runners only; no secrets.
+- Packaging metadata: SPDX `license = "Apache-2.0"` with `license-files` (PEP 639; removes the setuptools deprecation warning), keywords, classifiers (`Development Status :: 3 - Alpha`), project URLs, `include-package-data = false`. Build backend bounded to `setuptools>=77,<81`, `wheel>=0.45,<1`.
+- Package version `2.0.0a10`.
+
+### Notes
+- Stays alpha rather than `2.0.0b1`: with this entry every P1 roadmap item is ticked, but `PROJECT_HANDOFF.md` §14 requires "no known false-acceptance bug in core gates" before merge readiness, and automated review on the stacked PRs still lists open false-acceptance findings (e.g. sensitive PNG text keywords beyond the 64-keyword report cap, XMP GPS properties under a non-`exif` namespace prefix, an unusable `--metadata-source` passing `preserve`, edge-QA halo/spill heuristics). Those should be fixed before a beta.
+- The wheel is byte-for-byte reproducible from the same commit and locks; the sdist is reproducible after the script's normalisation (plain `python -m build` sdists are not, because setuptools keeps filesystem mtimes and the gzip timestamp).
+- The locked NumPy 2.5.x needs Python ≥ 3.12; Python 3.11 users resolve an older NumPy from the declared ranges.
+
 ## 2.0.0-alpha.9
 
 ### Added

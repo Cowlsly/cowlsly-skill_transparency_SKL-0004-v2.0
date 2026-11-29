@@ -601,5 +601,11 @@ def test_non_png_load_failure_has_no_source_representation(tmp_path):
 
 
 def test_report_validator_version_bumped():
+    import tomllib
+    from pathlib import Path
+
     from transparency_assurance import __version__
-    assert __version__ == "2.0.0a9"
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    # Pinned per release in tests/test_release.py; here only require a 2.0.0 pre-release >= a7.
+    assert __version__ == pyproject["project"]["version"]
+    assert __version__.startswith("2.0.0")

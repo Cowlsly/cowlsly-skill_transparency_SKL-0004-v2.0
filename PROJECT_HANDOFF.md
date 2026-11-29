@@ -1,10 +1,12 @@
 # PROJECT HANDOFF — Marla Transparency Assurance SKL-0004 v2
 
 **Prepared:** 27 August 2026  
-**Updated:** 29 November 2026 (Australia/Perth)  
+**Updated:** 30 November 2026 (Australia/Perth)  
 **Project:** `cowlsly-skill_transparency_SKL-0004-v2.0`  
-**Status:** Active development, pre-release alpha (`2.0.0a9`)  
+**Status:** Active development, pre-release alpha (`2.0.0a10`)  
 **Primary goal:** Turn transparency handling into a target-aware, verifiable, repair-before-regeneration assurance system for Marla-AI and downstream repo workflows.
+
+**30 November 2026, ~12:40 AM AWST (finisher run).** Stacked branch `finisher/p1-release-reproducibility` on `finisher/p1-exif-xmp-policy` closes the last P1 item, release cleanup and reproducibility. `scripts/reproducible_build.py` builds the sdist and wheel twice from git-tracked files only, with `SOURCE_DATE_EPOCH` = `HEAD` commit time and the pinned backend from the new `requirements-release.lock`, normalises the sdist tarball, fails unless both builds are byte-identical, and writes `dist/SHA256SUMS`. `MANIFEST.in` makes the sdist self-contained (it previously lacked `schemas/` and `tests/fixtures/`, so its tests could not run). PEP 639 licence metadata, classifiers and URLs were added. `RELEASING.md` holds the version scheme, stage definitions and release checklist. `tests/test_release.py` checks version, CHANGELOG, lockfile and profile consistency plus repo hygiene, and runs the reproducible build when the release toolchain is installed. CI now runs on push to `main` and on PRs: locked 3.12 tests, a build job that also runs the sdist's own tests, and an unlocked 3.11 job. 23 new tests, 426 total. Package `2.0.0a10`; it stays alpha (not `b1`) because §14 needs "no known false-acceptance bug in core gates" and automated review findings on #3/#5/#6/#7/#9 are still open. Merge order: #3 → #4 → #5 → #6 → #7 → #8 → #9 → #10.
 
 **29 November 2026, ~11:40 PM AWST (finisher run).** Stacked branch `finisher/p1-exif-xmp-policy` on `finisher/p1-animation-aware-alpha` adds `transparency_assurance/metadata_policy.py` and a `METADATA_POLICY` gate with a top-level `metadata` object. A bounded walk of PNG chunks (`eXIf`, `tEXt`/`zTXt`/`iTXt` incl. `XML:com.adobe.xmp` and legacy `Raw profile type *`, `iCCP`), WebP RIFF chunks (`EXIF`, `XMP `, `ICCP`) and JPEG markers (APP1 Exif/XMP/extended XMP, APP2 ICC, APP13 IPTC, COM) inventories EXIF (bounded IFD walk: tag names, GPS, orientation), XMP, IPTC, text keywords and ICC (size + SHA-256), with no metadata values in the output. Policies: `report` (default), `strip`, `preserve` (needs a source; otherwise `METADATA_POLICY_UNVERIFIED`). GPS/location/device-serial fail by default under every policy (`--allow-sensitive-metadata` to allow); owner identity, timestamps, generation parameters, edit history and maker notes are warnings. `ORIENTATION_LOST` when a rotating orientation is dropped from un-rotated pixels. ICC preservation: `preserve` fails `ICC_LOST`/`ICC_CHANGED`; `report`/`strip` warn when a source ICC is dropped; `repair` now keeps the ICC profile. Schemas updated. 110 generated tests, 403 total. Package `2.0.0a9`. Merge order: #3 → #4 → #5 → #6 → #7 → #8 → #9.
 
@@ -174,7 +176,7 @@ Do not promote to production-ready v2 until these are solid.
 - [x] decompression-bomb guard tests (configurable inclusive `max_pixels`, `2.0.0a5`)
 - [x] `EDIT_PRESERVE_ALPHA` before/after alpha-diff validation (`transparency_assurance/alpha_diff.py`, `--source`, `2.0.0a6`; thresholds not yet calibrated per mode/profile; frame-by-frame for animations since `2.0.0a8`)
 - [x] dependency pinning / lockfile (`requirements.lock`, `requirements-dev.lock`)
-- release cleanup and reproducibility
+- [x] release cleanup and reproducibility (`scripts/reproducible_build.py`, `requirements-release.lock`, `MANIFEST.in`, `RELEASING.md`, `tests/test_release.py`, CI on push/PR with a build job; `2.0.0a10`)
 
 ---
 

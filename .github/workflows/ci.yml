@@ -1,25 +1,91 @@
 name: transparency-assurance-ci
 
+# Free GitHub-hosted runners only (public repository); no secrets are used.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    name: tests (Python 3.12, locked)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install
+          cache-dependency-path: |
+            requirements-dev.lock
+            requirements-release.lock
+      - name: Install (locked)
         run: |
-          python -m pip install -r requirements-dev.lock
-          python -m pip install -e . --no-deps
+          python -m pip install -r requirements-dev.lock -r requirements-release.lock
+          python -m pip install -e . --no-deps --no-build-isolation
+      - name: Test
+        run: pytest
+
+  build:
+    name: reproducible build + sdist self-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.lock
+            requirements-release.lock
+      - name: Install release toolchain (locked)
+        run: python -m pip install -r requirements-dev.lock -r requirements-release.lock
+      - name: Build twice and compare
+        run: python scripts/reproducible_build.py --outdir dist
+      - name: Install wheel and run the sdist's own test suite
+        run: |
+          python -m pip install --no-deps dist/*.whl
+          mkdir sdist-check
+          tar -xzf dist/*.tar.gz -C sdist-check --strip-components=1
+          cd sdist-check
+          python -m pytest -p no:cacheprovider
+          transparency profiles
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 14
+
+  test-py311:
+    name: tests (Python 3.11, resolved from pyproject ranges)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: python -m pip install -e ".[dev]"
       - name: Test
         run: pytest
