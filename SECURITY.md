@@ -10,7 +10,7 @@ Transparency Assurance may inspect untrusted image uploads. Treat image decoding
 - Decode untrusted bytes only through `transparency_assurance.safe_image.load_image_guarded()`, which enforces an inclusive `max_pixels` limit on declared dimensions before decoding, refuses truncated/corrupt pixel data, and reports a stable `failure_code`.
 - Verify image structure before deeper processing where possible.
 - Keep Pillow, NumPy and decoder dependencies current and pinned for releases.
-- Strip EXIF/XMP from public repo derivatives by default unless preservation is required.
+- Strip EXIF/XMP from public repo derivatives by default unless preservation is required. Enforce this with `--metadata-policy strip`; GPS, location and device-serial metadata fail the `METADATA_POLICY` gate under every policy unless explicitly allowed, and reports never copy metadata values.
 - Preserve or normalize ICC profiles deliberately rather than accidentally.
 - Use private temporary paths and clean them after QA.
 - Never include secrets, access tokens or private metadata in QA attestations.

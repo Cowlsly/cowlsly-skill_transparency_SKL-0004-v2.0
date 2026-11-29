@@ -182,6 +182,139 @@
         }
       }
     },
+    "metadata": {
+      "type": "object",
+      "description": "EXIF/XMP/IPTC/text metadata inventory and METADATA_POLICY result. Metadata values are never included: only presence, sizes, tag/keyword names, sensitive categories and the EXIF orientation number.",
+      "required": ["policy", "status", "code", "failure_codes", "reason", "allow_sensitive", "source_path", "output", "source", "warnings"],
+      "properties": {
+        "policy": {"enum": ["report", "strip", "preserve"]},
+        "status": {"enum": ["PASS", "FAIL", "UNVERIFIED"]},
+        "code": {"enum": ["METADATA_OK", "ORIENTATION_LOST", "SENSITIVE_METADATA_PRESENT", "METADATA_NOT_STRIPPED", "METADATA_LOST", "METADATA_SOURCE_NOT_PROVIDED", "METADATA_SOURCE_NOT_ACCESSIBLE"]},
+        "failure_codes": {"type": "array", "items": {"enum": ["EXIF_PRESENT", "XMP_PRESENT", "IPTC_PRESENT", "TEXT_PRESENT", "EXIF_LOST", "XMP_LOST", "IPTC_LOST", "TEXT_LOST", "ICC_LOST", "ICC_CHANGED", "GPS_PRESENT", "LOCATION_PRESENT", "DEVICE_SERIAL_PRESENT", "ORIENTATION_LOST"]}},
+        "reason": {"type": "string"},
+        "allow_sensitive": {"type": "boolean"},
+        "source_path": {"type": ["string", "null"]},
+        "output": {
+          "type": "object",
+          "required": ["container", "parser", "complete", "exif", "xmp", "iptc", "text", "icc", "sensitive_categories", "parse_issues"],
+          "properties": {
+            "container": {"type": ["string", "null"]},
+            "parser": {"enum": ["png_chunks", "riff_chunks", "jpeg_markers", "pillow_info", "none"]},
+            "complete": {"type": "boolean"},
+            "exif": {
+              "type": "object",
+              "required": ["present", "blocks", "bytes", "parsed", "tags", "gps_present", "gps_tag_count", "orientation"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "blocks": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "parsed": {"type": "boolean"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "gps_present": {"type": "boolean"},
+                "gps_tag_count": {"type": "integer", "minimum": 0},
+                "orientation": {"type": ["integer", "null"]}
+              }
+            },
+            "xmp": {
+              "type": "object",
+              "required": ["present", "packets", "bytes", "gps_present"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "packets": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "gps_present": {"type": "boolean"}
+              }
+            },
+            "iptc": {
+              "type": "object",
+              "required": ["present", "blocks", "bytes"],
+              "properties": {"present": {"type": "boolean"}, "blocks": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}}
+            },
+            "text": {
+              "type": "object",
+              "required": ["present", "count", "bytes", "keywords"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "count": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "keywords": {"type": "array", "items": {"type": "string", "maxLength": 79}}
+              }
+            },
+            "icc": {
+              "type": "object",
+              "required": ["present", "bytes", "sha256"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "bytes": {"type": ["integer", "null"], "minimum": 0},
+                "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+              }
+            },
+            "sensitive_categories": {"type": "array", "items": {"enum": ["gps", "location", "device_serial", "owner_identity", "timestamps", "generation_parameters", "edit_history", "maker_note", "free_text"]}},
+            "parse_issues": {"type": "array", "items": {"type": "string"}}
+          }
+        },
+        "source": {"oneOf": [{"type": "null"}, {
+          "type": "object",
+          "required": ["container", "parser", "complete", "exif", "xmp", "iptc", "text", "icc", "sensitive_categories", "parse_issues"],
+          "properties": {
+            "container": {"type": ["string", "null"]},
+            "parser": {"enum": ["png_chunks", "riff_chunks", "jpeg_markers", "pillow_info", "none"]},
+            "complete": {"type": "boolean"},
+            "exif": {
+              "type": "object",
+              "required": ["present", "blocks", "bytes", "parsed", "tags", "gps_present", "gps_tag_count", "orientation"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "blocks": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "parsed": {"type": "boolean"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "gps_present": {"type": "boolean"},
+                "gps_tag_count": {"type": "integer", "minimum": 0},
+                "orientation": {"type": ["integer", "null"]}
+              }
+            },
+            "xmp": {
+              "type": "object",
+              "required": ["present", "packets", "bytes", "gps_present"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "packets": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "gps_present": {"type": "boolean"}
+              }
+            },
+            "iptc": {
+              "type": "object",
+              "required": ["present", "blocks", "bytes"],
+              "properties": {"present": {"type": "boolean"}, "blocks": {"type": "integer", "minimum": 0}, "bytes": {"type": "integer", "minimum": 0}}
+            },
+            "text": {
+              "type": "object",
+              "required": ["present", "count", "bytes", "keywords"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "count": {"type": "integer", "minimum": 0},
+                "bytes": {"type": "integer", "minimum": 0},
+                "keywords": {"type": "array", "items": {"type": "string", "maxLength": 79}}
+              }
+            },
+            "icc": {
+              "type": "object",
+              "required": ["present", "bytes", "sha256"],
+              "properties": {
+                "present": {"type": "boolean"},
+                "bytes": {"type": ["integer", "null"], "minimum": 0},
+                "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}
+              }
+            },
+            "sensitive_categories": {"type": "array", "items": {"enum": ["gps", "location", "device_serial", "owner_identity", "timestamps", "generation_parameters", "edit_history", "maker_note", "free_text"]}},
+            "parse_issues": {"type": "array", "items": {"type": "string"}}
+          }
+        }]},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "gates": {
       "type": "object",
       "additionalProperties": {
@@ -205,7 +338,8 @@
         "FAILED_QA_REPAIRABLE",
         "FAILED_QA_REGENERATE",
         "TARGET_FORBIDS_TRANSPARENCY",
-        "EDIT_PRESERVE_ALPHA_UNVERIFIED"
+        "EDIT_PRESERVE_ALPHA_UNVERIFIED",
+        "METADATA_POLICY_UNVERIFIED"
       ]
     },
     "target_compliant": {"type": "boolean"}

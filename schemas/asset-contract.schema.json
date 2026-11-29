@@ -16,7 +16,7 @@
     "max_bytes": {"type": ["integer", "null"], "minimum": 1},
     "border_policy": {"type": ["string", "null"]},
     "edge_mode": {"type": ["string", "null"]},
-    "metadata_policy": {"type": ["string", "null"]},
+    "metadata_policy": {"enum": ["report", "strip", "preserve", null]},
     "notes": {"type": ["string", "null"]}
   },
   "additionalProperties": true

@@ -24,7 +24,9 @@ def boundary_connected_flat_repair(
     """
     source = Path(source)
     output = Path(output)
-    im = load_image_guarded(source, max_pixels=max_pixels).image.convert("RGBA")
+    loaded = load_image_guarded(source, max_pixels=max_pixels).image
+    icc_profile = loaded.info.get("icc_profile") or None
+    im = loaded.convert("RGBA")
     arr = np.asarray(im).copy()
     rgb = arr[:, :, :3].astype(np.float32)
     h, w = rgb.shape[:2]
@@ -58,7 +60,10 @@ def boundary_connected_flat_repair(
     after_opaque = int(np.sum(arr[:, :, 3] > 0))
     removed_ratio = (before_opaque - after_opaque) / max(before_opaque, 1)
 
-    Image.fromarray(arr, "RGBA").save(output, "PNG")
+    # The ICC profile is colour data and is carried over deliberately; EXIF/XMP/text
+    # metadata is never written (SECURITY.md: strip from derivatives by default).
+    save_kwargs = {"icc_profile": icc_profile} if icc_profile else {}
+    Image.fromarray(arr, "RGBA").save(output, "PNG", **save_kwargs)
     return {
         "method": "boundary_connected_flat",
         "estimated_background_rgb": [float(x) for x in bg],
@@ -66,4 +71,6 @@ def boundary_connected_flat_repair(
         "removed_foreground_candidate_ratio": removed_ratio,
         "output": str(output),
         "requires_semantic_review": True,
+        "icc_profile_preserved": bool(icc_profile),
+        "metadata_stripped": True,
     }

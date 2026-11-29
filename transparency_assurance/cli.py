@@ -7,6 +7,7 @@ from pathlib import Path
 from .alpha_diff import AlphaDiffThresholds
 from .animation import DEFAULT_MAX_FRAMES, FRAME_BUDGET_MULTIPLIER
 from .composite import DEFAULT_BACKGROUNDS, make_contact_sheet
+from .metadata_policy import POLICIES, REPORT
 from .profiles import PROFILES
 from .repair import boundary_connected_flat_repair
 from .safe_image import DEFAULT_MAX_PIXELS, ImageLoadError, load_image_guarded
@@ -55,6 +56,19 @@ def _add_animation_options(cmd: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_metadata_options(cmd: argparse.ArgumentParser) -> None:
+    group = cmd.add_argument_group("Metadata policy", "EXIF/XMP/IPTC/text metadata inventory and METADATA_POLICY gate")
+    group.add_argument(
+        "--metadata-policy", choices=POLICIES, default=REPORT,
+        help="report (default): inventory only; strip: output must carry no EXIF/XMP/IPTC/text; preserve: keep every metadata kind and the ICC profile from the source",
+    )
+    group.add_argument("--metadata-source", default=None, help="Source image for metadata comparison (default: --source)")
+    group.add_argument(
+        "--allow-sensitive-metadata", action="store_true",
+        help="Do not fail on GPS, location or device-serial metadata in the output (still reported)",
+    )
+
+
 def _inspect(args: argparse.Namespace) -> dict:
     try:
         thresholds = AlphaDiffThresholds(
@@ -75,6 +89,9 @@ def _inspect(args: argparse.Namespace) -> dict:
         alpha_thresholds=thresholds,
         max_frames=args.max_frames,
         max_total_frame_pixels=args.max_total_frame_pixels,
+        metadata_policy=args.metadata_policy,
+        metadata_source=args.metadata_source,
+        allow_sensitive_metadata=args.allow_sensitive_metadata,
     )
 
 
@@ -94,6 +111,7 @@ def main() -> None:
     validate.add_argument("--json", dest="json_path")
     _add_edit_alpha_options(validate)
     _add_animation_options(validate)
+    _add_metadata_options(validate)
 
     attest = sub.add_parser("attest", help="Write a machine-readable QA attestation")
     attest.add_argument("asset")
@@ -102,6 +120,7 @@ def main() -> None:
     attest.add_argument("--json", dest="json_path", required=True)
     _add_edit_alpha_options(attest)
     _add_animation_options(attest)
+    _add_metadata_options(attest)
 
     sheet = sub.add_parser("contact-sheet", help="Create linear-light QA composites on contrasting backgrounds")
     sheet.add_argument("asset")
@@ -144,6 +163,8 @@ def main() -> None:
         if "animation_alpha" in report:
             summary["animation_alpha_code"] = report["animation_alpha"]["code"]
             summary["first_failing_frame"] = report["animation_alpha"]["first_failing_frame"]
+        if "metadata" in report:
+            summary["metadata_code"] = report["metadata"]["code"]
         print(json.dumps(summary, indent=2))
         raise SystemExit(0 if report.get("target_compliant") else 2)
 
