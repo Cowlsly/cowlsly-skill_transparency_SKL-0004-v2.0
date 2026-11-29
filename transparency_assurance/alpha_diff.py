@@ -250,7 +250,7 @@ def compare_alpha_files(
         )
     base["source_sha256"] = hashlib.sha256(data).hexdigest()
     try:
-        loaded = load_image_guarded(data, max_pixels=max_pixels)
+        loaded = load_image_guarded(data, max_pixels=max_pixels, max_input_bytes=max_input_bytes)
     except ImageLoadError as exc:
         return unverified(
             SOURCE_LOAD_FAILED,

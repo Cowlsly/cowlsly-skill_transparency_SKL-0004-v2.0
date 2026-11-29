@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0-alpha.12
+
+Fixes for the two automated review (chatgpt-codex-connector) findings on PR #11. Both were reproduced against `2.0.0a11` and have regression tests in `tests/test_review_fixes_2.py` (15 tests).
+
+### Fixed (false acceptance)
+- Metadata (#11): XMP `xmlns` declarations are resolved like an XML parser would before namespace matching (numeric character references, the five predefined entities, attribute-value whitespace). `xmlns:exif="http://ns.adobe.com/exif/1.0&#x2f;"` with `exif:GPSLatitude` previously passed the default policy; it now fails `GPS_PRESENT`. A declaration that cannot be resolved safely (DTD-defined entity, out-of-range code point, stray `&`) no longer suppresses the conventional-prefix fallback, so it fails closed.
+
+### Fixed (correctness)
+- Input budget (#11): a raised `--max-input-bytes` is now forwarded to the guarded decode of the asset (`inspect_asset`) and of the edit source (`compare_alpha_files`). Previously the bounded read honoured the override but the decode re-applied the 256 MiB default and refused the file.
+
+### Changed
+- Package version `2.0.0a12`.
+
 ## 2.0.0-alpha.11
 
 Fixes for the automated review (chatgpt-codex-connector) findings on PRs #3–#10. Each finding was reproduced against the code before it was fixed and has a regression test in `tests/test_review_fixes.py` (46 tests).

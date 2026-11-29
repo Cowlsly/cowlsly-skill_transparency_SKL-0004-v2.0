@@ -147,7 +147,7 @@ def inspect_asset(
 
     budget = AnimationBudget.for_max_pixels(limit, max_frames=max_frames, max_total_frame_pixels=max_total_frame_pixels)
     try:
-        loaded = load_image_guarded(data, max_pixels=limit)
+        loaded = load_image_guarded(data, max_pixels=limit, max_input_bytes=max_input_bytes)
     except ImageLoadError as exc:
         if exc.code == DECOMPRESSION_BOMB:
             reason = f"Unsafe image dimensions: {exc.detail}"
