@@ -3,8 +3,10 @@
 **Prepared:** 27 August 2026  
 **Updated:** 29 November 2026 (Australia/Perth)  
 **Project:** `cowlsly-skill_transparency_SKL-0004-v2.0`  
-**Status:** Active development, pre-release alpha (`2.0.0a6`)  
+**Status:** Active development, pre-release alpha (`2.0.0a7`)  
 **Primary goal:** Turn transparency handling into a target-aware, verifiable, repair-before-regeneration assurance system for Marla-AI and downstream repo workflows.
+
+**29 November 2026, ~9:45 PM AWST (finisher run).** Stacked branch `finisher/p1-png-source-representation` on `finisher/p1-edit-preserve-alpha-diff` adds `transparency_assurance/png_source.py`. A bounded PNG chunk reader reports bit depth, colour type, interlace, palette/`tRNS` transparency, `iCCP`/`sRGB`/`gAMA`/`cHRM` and APNG `acTL`/`fcTL` frames as a deterministic `source_representation` object (schema updated), with `transparency_mechanism` = `alpha_channel` / `trns_palette` / `trns_single_colour` / `none`. Truncated or malformed PNGs give stable `parse_issues` codes instead of crashing. Non-PNG formats fall back to Pillow info. APNG/multi-frame sources are flagged with a warning that only the first frame's alpha is validated. 87 generated tests, 241 total. Package `2.0.0a7`. Merge order: #3 → #4 → #5 → #6 → #7.
 
 **29 November 2026, ~8:40 PM AWST (finisher run).** Stacked branch `finisher/p1-edit-preserve-alpha-diff` on `finisher/p1-corrupt-and-bomb-guards` adds `transparency_assurance/alpha_diff.py` and an `EDIT_PRESERVE_ALPHA` gate: the edited output's alpha is diffed against the pre-edit source (`--source`/`--reference`, decoded with the guarded loader). Dimension mismatch, lost alpha, and max-delta / changed-fraction / opaque-mask-IoU breaches fail with stable codes; a request with no usable source yields `EDIT_PRESERVE_ALPHA_UNVERIFIED` (never compliant). 44 generated tests, 154 total. Package `2.0.0a6`. Merge order: #3 → #4 → #5 → #6.
 
@@ -160,7 +162,7 @@ Do not promote to production-ready v2 until these are solid.
 ## 6. P1 Roadmap
 
 - [x] Expand deterministic fixture corpus to ~30–50 cases (34 synthetic cases in `tests/fixtures/corpus.py`; not yet a held-out/generated challenge suite)
-- PNG source representation reporting: bit depth, explicit alpha, palette transparency, `tRNS`, color profile/gamma metadata, APNG frames
+- [x] PNG source representation reporting: bit depth, explicit alpha, palette transparency, `tRNS`, color profile/gamma metadata, APNG frames (`transparency_assurance/png_source.py`, `source_representation`, `2.0.0a7`; APNG flagged, first frame validated only)
 - Animation-aware alpha validation
 - EXIF/XMP sanitization policy
 - ICC preservation tests

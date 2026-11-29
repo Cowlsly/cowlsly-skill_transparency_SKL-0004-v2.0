@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.0.0-alpha.7
+
+### Added
+- `transparency_assurance.png_source`: PNG source-representation reporting. `describe_source_representation()` returns a deterministic `source_representation` object: `bit_depth`, `color_type`/`color_type_name`, `channels`, `interlace` (`none`/`adam7`), `has_alpha_channel`, `palette_entries`, `trns` (palette alpha counts or the single transparent colour), `transparency_mechanism`, `color_profile` (`iCCP` name, compressed/decompressed size, ICC colour space and version; `sRGB` rendering intent; `gAMA`; `cHRM`), `animation` (`acTL` frame count and plays, `fcTL` count, whether the default image is the first frame), a chunk summary, `parse_issues` and `notes`.
+- `transparency_mechanism` values: `alpha_channel`, `trns_palette`, `trns_single_colour`, `none`; non-PNG fallbacks may also report `palette_transparency` (e.g. GIF index) or `colour_key`.
+- `scan_png_chunks()`: a bounded chunk reader that never decodes pixels. It caps the chunk count (`MAX_CHUNKS`), rejects lengths over the PNG 2^31-1 limit, keeps only small metadata payloads, bounds `iCCP` compressed and decompressed size, checks CRCs, and turns truncation or malformed structure into stable `parse_issues` codes (`CHUNK_HEADER_TRUNCATED`, `CHUNK_DATA_TRUNCATED`, `CHUNK_LENGTH_INVALID`, `CHUNK_TYPE_INVALID`, `CHUNK_LIMIT_EXCEEDED`, `CRC_MISMATCH`, `IHDR_*`, `INVALID_BIT_DEPTH`, `PLTE_*`, `TRNS_*`, `ICCP_*`, `SRGB_INVALID`, `GAMA_INVALID`, `CHRM_INVALID`, `ACTL_INVALID`, `FCTL_INVALID`, `FRAME_COUNT_MISMATCH`, `IDAT_MISSING`, `IEND_MISSING`, `DATA_AFTER_IEND`) instead of raising.
+- Non-PNG formats fall back to Pillow `mode`/`info` (`parser: "pillow_info"`).
+- Reports and attestations now include `source_representation`. It is also reported for PNGs that fail guarded decode, so truncated files show how far the structure got. `TRANSPARENCY_CAPABILITY.metrics.transparency_mechanism` records the mechanism.
+- APNG and other multi-frame sources are flagged (`animation.is_animated`, `frame_count`) and add a warning that only the first frame's alpha is validated (`animation.validated_frames` is always 1). Animation-aware alpha is still a separate item.
+- Decodable PNGs with structural problems (for example a missing `IEND` or a bad ancillary CRC) add a `PNG structure issues: ...` warning.
+- Attestation schema: `source_representation` object with enums for `parser`, `color_type`, `interlace`, `transparency_mechanism` and `srgb_rendering_intent`.
+- `tests/test_png_source.py`: 87 in-code generated positive/negative tests (241 total). Covers 8/16-bit RGBA, 16-bit grey+alpha, greyscale bit depths, palette+`tRNS`, greyscale/RGB `tRNS`, `iCCP` (real sRGB profile, corrupt stream, size bounds), `sRGB`/`gAMA`/`cHRM`, APNG via Pillow `save_all` (including `default_image`), `acTL`/`fcTL` mismatch, truncation at 11 points, oversize/invalid chunks, CRC, the chunk limit, non-PNG fallbacks (JPEG, WebP, GIF, animated GIF), determinism and schema conformance.
+
+### Notes
+- 16-bit sources are reported as 16-bit, but Pillow quantises them to 8 bits for alpha metrics, so alpha differences below 8 bits are not measured. The report says so in `source_representation.notes`.
+- `source_representation` does not change any gate verdict. The existing `source_info` field is kept for compatibility.
+
+### Still experimental
+- Animation-aware alpha validation (all APNG/GIF frames, plus a total-frame pixel budget).
+- EXIF/XMP policy and ICC preservation tests.
+- Per-mode/profile calibration of alpha-diff thresholds.
+- Semantic visual grading and a measured false-acceptance benchmark.
+
 ## 2.0.0-alpha.6
 
 ### Added
