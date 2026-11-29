@@ -6,8 +6,16 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+from .safe_image import load_image_guarded
 
-def boundary_connected_flat_repair(source: str | Path, output: str | Path, tolerance: float = 18.0) -> dict:
+
+def boundary_connected_flat_repair(
+    source: str | Path,
+    output: str | Path,
+    tolerance: float = 18.0,
+    *,
+    max_pixels: int | None = None,
+) -> dict:
     """Remove only background-like pixels connected to the canvas boundary.
 
     This is intentionally conservative. It preserves same-coloured interior regions that are
@@ -16,7 +24,7 @@ def boundary_connected_flat_repair(source: str | Path, output: str | Path, toler
     """
     source = Path(source)
     output = Path(output)
-    im = Image.open(source).convert("RGBA")
+    im = load_image_guarded(source, max_pixels=max_pixels).image.convert("RGBA")
     arr = np.asarray(im).copy()
     rgb = arr[:, :, :3].astype(np.float32)
     h, w = rgb.shape[:2]

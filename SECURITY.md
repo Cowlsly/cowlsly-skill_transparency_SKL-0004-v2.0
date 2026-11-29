@@ -7,6 +7,7 @@ Transparency Assurance may inspect untrusted image uploads. Treat image decoding
 - Allowlist supported formats in automated pipelines.
 - Enforce maximum pixel/dimension limits.
 - Treat decompression-bomb warnings as failures.
+- Decode untrusted bytes only through `transparency_assurance.safe_image.load_image_guarded()`, which enforces an inclusive `max_pixels` limit on declared dimensions before decoding, refuses truncated/corrupt pixel data, and reports a stable `failure_code`.
 - Verify image structure before deeper processing where possible.
 - Keep Pillow, NumPy and decoder dependencies current and pinned for releases.
 - Strip EXIF/XMP from public repo derivatives by default unless preservation is required.
