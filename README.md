@@ -1,5 +1,5 @@
 <!-- cowlsly-labs-animated-banner -->
-<p align="center"><img src="https://raw.githubusercontent.com/Cowlsly-Labs/cowlsly-labs-public-repository-template/2a9259e60701f29ac5de0f76a48f8a133aa2ba2c/assets/branding/animations/cowlsly-labs-beach-trio.gif" width="540" alt="Cowlsly Labs: Marla, Ussylia and Sascha on the beach" /></p>
+<p align="center"><img src="https://raw.githubusercontent.com/Cowlsly-Labs/cowlsly-labs-public-repository-template/02a22cec35154fa4c033c3008b0e090cea65b01c/assets/branding/animations/cowlsly-labs-beach-trio.gif" width="540" alt="Cowlsly Labs: Marla, Ussylia and Sascha on the beach" /></p>
 <!-- /cowlsly-labs-animated-banner -->
 
 # marla-skill_transparency_SKL-0004-v2.0
